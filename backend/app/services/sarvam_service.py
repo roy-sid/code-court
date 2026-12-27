@@ -1,5 +1,6 @@
 
 import os
+import base64
 
 from sarvamai import SarvamAI
 
@@ -15,7 +16,18 @@ class SarvamService:
             api_subscription_key=api_key,
             timeout=60.0,
         )
+
         self.model = os.getenv("SARVAM_MODEL", "sarvam-105b")
+
+        # Speech-to-text configuration
+        self.stt_model = "saaras:v4"
+        self.stt_language = "en-IN"
+
+        # Text-to-speech configuration
+        self.tts_model = "bulbul:v4-flash"
+        self.tts_speaker = "girish_en_documentary"
+        self.tts_pitch = -0.35
+        self.tts_pace = 0.90
 
     def generate_response(self, prompt: str) -> str:
         response = self.client.chat.completions_v2(
@@ -71,3 +83,45 @@ class SarvamService:
             )
 
         return content
+
+    def transcribe_audio(
+        self,
+        audio_bytes: bytes,
+        input_audio_codec: str = "ogg",
+    ) -> str:
+        if not audio_bytes:
+            raise ValueError("Audio input cannot be empty.")
+
+        response = self.client.speech_to_text.transcribe(
+            file=audio_bytes,
+            model=self.stt_model,
+            mode="transcribe",
+            language_code=self.stt_language,
+            input_audio_codec=input_audio_codec,
+        )
+
+        transcript = response.transcript.strip()
+
+        if not transcript:
+            raise RuntimeError("Saaras returned an empty transcript.")
+
+        return transcript
+
+    def synthesize_speech(self, text: str) -> bytes:
+        if not text or not text.strip():
+            raise ValueError("Text input cannot be empty.")
+
+        response = self.client.text_to_speech.convert(
+            text=text,
+            language_code="en-IN",
+            speaker=self.tts_speaker,
+            model=self.tts_model,
+            pitch=self.tts_pitch,
+            pace=self.tts_pace,
+            output_audio_codec="mp3",
+        )
+
+        if not response.audios:
+            raise RuntimeError("Bulbul returned no audio.")
+
+        return base64.b64decode(response.audios[0])

@@ -1,7 +1,9 @@
 
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 
 from app.api.routes import router
+from app.services.trial_service import TrialError
 
 from dotenv import load_dotenv
 
@@ -12,6 +14,19 @@ app = FastAPI(
     description="AI-powered technical examination platform.",
     version="0.1.0",
 )
+
+
+@app.exception_handler(TrialError)
+def trial_error_handler(_request, exc: TrialError):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "code": exc.code,
+            "message": exc.message,
+            "retryable": exc.retryable,
+        },
+    )
+
 
 app.include_router(router, prefix="/api/v1")
 
