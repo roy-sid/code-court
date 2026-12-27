@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any
 
+from app.services.language import LANGUAGE
 from app.services.answer_evaluation_service import (
     AnswerEvaluationError,
     EvaluationServiceUnavailableError,
@@ -70,6 +71,7 @@ class Trial:
     next_candidate: int = 0
     rounds: list[TrialRound] = field(default_factory=list)
     stage: TrialStage = TrialStage.READY
+    language: str = "english"
     created_at: datetime = field(
         default_factory=lambda: datetime.now(timezone.utc)
     )
@@ -277,12 +279,14 @@ class TrialManager:
             fallbacks = attempt_slice[1:] or None
 
             try:
+                LANGUAGE.set(trial.language)
                 generated = generator(
                     primary["file_path"],
                     primary,
                     fallback_candidates=fallbacks,
                 )
             except NoValidQuestionError as exc:
+                print("[QUESTION DEBUG]", repr(exc), "CAUSE:", repr(exc.__cause__), flush=True)
                 trial.next_candidate = scan_index
                 trial.stage = previous_stage
                 raise TrialError(
@@ -291,6 +295,7 @@ class TrialManager:
                     message="Could not generate a valid question for this trial.",
                     retryable=True,
                 ) from exc
+            
             except Exception as exc:
                 trial.stage = previous_stage
                 raise TrialError(
@@ -437,6 +442,7 @@ class TrialManager:
                 expected_points = current_round.private_question["expected_points"]
 
                 try:
+                    LANGUAGE.set(trial.language)
                     evaluation_result = evaluator(
                         question=question_meta["question"],
                         category=question_meta.get("category"),
@@ -450,6 +456,7 @@ class TrialManager:
                         candidate_answer=current_round.answer,
                     )
                 except AnswerEvaluationError as exc:
+                    print("[EVAL DEBUG] AnswerEvaluationError:", repr(exc), flush=True)
                     raise TrialError(
                         status_code=502,
                         code="EVALUATION_FAILED",
@@ -457,6 +464,7 @@ class TrialManager:
                         retryable=True,
                     ) from exc
                 except EvaluationServiceUnavailableError as exc:
+                    print("[EVAL DEBUG] EvaluationServiceUnavailableError:", repr(exc), "CAUSE:", repr(exc.__cause__), flush=True)
                     raise TrialError(
                         status_code=502,
                         code="SARVAM_UNAVAILABLE",

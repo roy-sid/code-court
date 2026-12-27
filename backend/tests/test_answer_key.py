@@ -438,3 +438,52 @@ def test_answer_key_model_failure_fails_closed_and_tries_next_candidate(monkeypa
 
     assert result["file_path"] == "app/config.py"
     assert "expected_points" not in result["question"]
+def test_truncated_answer_key_response_retries_and_succeeds():
+    payload = make_question_payload_1()
+    attempts = 0
+
+    def handler(sys_prompt, user_prompt):
+        nonlocal attempts
+        attempts += 1
+
+        if attempts == 1:
+            raise RuntimeError(
+                "Sarvam response was truncated because the token limit was reached."
+            )
+
+        return json.dumps(make_review_payload())
+
+    service = FakeSarvamService(handler)
+
+    result = validate_answer_key(
+        numbered_source="10|def parse_ratio(num, den):",
+        question=payload["question"],
+        expected_points=payload["expected_points"],
+        service=service,
+    )
+
+    assert result["accepted"] is True
+    assert attempts == 2
+    assert len(service.calls) == 2
+
+
+def test_persistent_truncation_fails_closed():
+    payload = make_question_payload_1()
+
+    def handler(sys_prompt, user_prompt):
+        raise RuntimeError("Sarvam response was truncated.")
+
+    service = FakeSarvamService(handler)
+
+    with pytest.raises(
+        AnswerKeyValidationError,
+        match="model call failed",
+    ):
+        validate_answer_key(
+            numbered_source="10|def parse_ratio(num, den):",
+            question=payload["question"],
+            expected_points=payload["expected_points"],
+            service=service,
+        )
+
+    assert len(service.calls) == 2

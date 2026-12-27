@@ -454,3 +454,62 @@ def test_public_evaluation_preserves_safe_technical_feedback():
     assert public["false_claims"] == internal["false_claims"]
     assert "point_reviews" not in public
 
+def test_incomplete_evaluation_retries_and_succeeds():
+    incomplete = make_model_output()
+    incomplete["point_reviews"] = [incomplete["point_reviews"][0]]
+
+    complete = make_model_output()
+
+    responses = iter([
+        json.dumps(incomplete),
+        json.dumps(complete),
+    ])
+
+    service = FakeSarvamService(
+        lambda sys_prompt, user_prompt: next(responses)
+    )
+
+    result = evaluate_answer(
+        question="How does fetch_item handle cache hits and misses?",
+        file_path="src/cache.py",
+        function_name="fetch_item",
+        start_line=SAMPLE_START_LINE,
+        end_line=SAMPLE_END_LINE,
+        function_source=SAMPLE_SOURCE,
+        expected_points=EXPECTED_POINTS,
+        candidate_answer="It returns cached values or loads and stores missing ones.",
+        service=service,
+    )
+
+    assert result["score"] == 100
+    assert len(result["point_reviews"]) == 2
+    assert len(service.calls) == 2
+    assert "incomplete" in service.calls[1][1].lower()
+    assert "p1" in service.calls[1][1]
+
+
+def test_incomplete_evaluation_retry_still_fails():
+    incomplete = make_model_output()
+    incomplete["point_reviews"] = [incomplete["point_reviews"][0]]
+
+    service = FakeSarvamService(
+        lambda sys_prompt, user_prompt: json.dumps(incomplete)
+    )
+
+    with pytest.raises(
+        AnswerEvaluationError,
+        match="Missing point review",
+    ):
+        evaluate_answer(
+            question="How does fetch_item handle cache hits and misses?",
+            file_path="src/cache.py",
+            function_name="fetch_item",
+            start_line=SAMPLE_START_LINE,
+            end_line=SAMPLE_END_LINE,
+            function_source=SAMPLE_SOURCE,
+            expected_points=EXPECTED_POINTS,
+            candidate_answer="It returns cached values.",
+            service=service,
+        )
+
+    assert len(service.calls) == 2

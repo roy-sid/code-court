@@ -86,7 +86,10 @@ def validate_question(
         raise QuestionValidationError(
             "Generated question is not valid JSON."
         ) from exc
-
+    # Sarvam may include this metadata field in its response.
+    # It is not part of the question schema.
+    if isinstance(data, dict):
+        data.pop("previous_generation_id", None)
     try:
         question = Question.model_validate(data)
     except ValidationError as exc:

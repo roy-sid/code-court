@@ -4,6 +4,8 @@ import base64
 
 from sarvamai import SarvamAI
 
+from app.services.language import STT, TTS
+
 
 class SarvamService:
     def __init__(self) -> None:
@@ -87,17 +89,20 @@ class SarvamService:
     def transcribe_audio(
         self,
         audio_bytes: bytes,
-        input_audio_codec: str = "ogg",
+        input_audio_codec: str | None = "ogg",
+        language: str = "english",
+        filename: str | None = None,
+        content_type: str | None = None,
     ) -> str:
         if not audio_bytes:
             raise ValueError("Audio input cannot be empty.")
 
         response = self.client.speech_to_text.transcribe(
-            file=audio_bytes,
+            file=(filename, audio_bytes, content_type) if filename else audio_bytes,
             model=self.stt_model,
-            mode="transcribe",
-            language_code=self.stt_language,
-            input_audio_codec=input_audio_codec,
+            mode=STT[language][1],
+            language_code=STT[language][0],
+            **({"input_audio_codec": input_audio_codec} if input_audio_codec else {}),
         )
 
         transcript = response.transcript.strip()
@@ -107,16 +112,16 @@ class SarvamService:
 
         return transcript
 
-    def synthesize_speech(self, text: str) -> bytes:
+    def synthesize_speech(self, text: str, language: str = "english") -> bytes:
         if not text or not text.strip():
             raise ValueError("Text input cannot be empty.")
 
         response = self.client.text_to_speech.convert(
             text=text,
-            language_code="en-IN",
-            speaker=self.tts_speaker,
+            language_code=TTS[language][0],
+            speaker=TTS[language][1],
             model=self.tts_model,
-            pitch=self.tts_pitch,
+            pitch=self.tts_pitch if language == "english" else 0.0,
             pace=self.tts_pace,
             output_audio_codec="mp3",
         )

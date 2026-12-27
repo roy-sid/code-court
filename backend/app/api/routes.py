@@ -82,6 +82,7 @@ async def create_trial(request: CreateTrialRequest):
         )
 
     trial = trial_manager.create_trial(repo, candidates)
+    trial.language = request.language
     return CreateTrialResponse(
         trial_id=trial.trial_id,
         repo=trial.repo,

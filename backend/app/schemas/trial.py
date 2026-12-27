@@ -2,11 +2,14 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.services.language import Language
+
 
 class CreateTrialRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     repo_url: str = Field(min_length=1, max_length=500)
+    language: Language = "hinglish"
 
 
 class CreateTrialResponse(BaseModel):

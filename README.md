@@ -374,8 +374,7 @@ stateDiagram-v2
    uv sync
    ```
 
-3. Copy `.env.example` to `.env`:
-3. Configure environment variables:
+3. **Configure environment variables:**
 
    ```bash
    cp .env.example .env

@@ -3,6 +3,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
 from app.api.routes import router
+from app.api.voice import router as voice_router
 from app.services.trial_service import TrialError
 
 from dotenv import load_dotenv
@@ -29,6 +30,7 @@ def trial_error_handler(_request, exc: TrialError):
 
 
 app.include_router(router, prefix="/api/v1")
+app.include_router(voice_router, prefix="/api/v1")
 
 
 @app.get("/health")
