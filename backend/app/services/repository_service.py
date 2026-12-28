@@ -1,10 +1,12 @@
 
 import io
+import os
 import re
+import stat
 import zipfile
 from pathlib import PurePosixPath
 from urllib.parse import urlparse
-import stat
+
 import httpx
 
 
@@ -25,7 +27,13 @@ class RepositoryError(Exception):
 class GitHubError(Exception):
     """A GitHub API failure, already classified for the client."""
 
-    def __init__(self, code: str, status_code: int, message: str, retryable: bool) -> None:
+    def __init__(
+        self,
+        code: str,
+        status_code: int,
+        message: str,
+        retryable: bool,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.status_code = status_code
@@ -35,33 +43,73 @@ class GitHubError(Exception):
 
 def check_github_response(response: httpx.Response) -> None:
     status = response.status_code
+
     if status < 300:
         return
+
     if status in (404, 409, 422):
-        raise RepositoryError("Repository not found, empty or not public.")
-    if status == 429 or (status == 403 and (
-        response.headers.get("x-ratelimit-remaining") == "0"
-        or "retry-after" in response.headers
-        or "rate limit" in response.text.lower()
-    )):
-        raise GitHubError("GITHUB_RATE_LIMIT", 429,
-                          "GitHub's rate limit was reached. Wait a few minutes and try again.", True)
-    if status in (401, 403, 451):
-        raise GitHubError("REPO_FORBIDDEN", 403,
-                          "GitHub refused access to this repository.", False)
+        raise RepositoryError(
+            "Repository not found, empty or not public."
+        )
+
+    if status == 401:
+        raise GitHubError(
+            "GITHUB_AUTH_FAILED",
+            502,
+            "GitHub authentication failed. Check the configured API token.",
+            False,
+        )
+
+    if status == 429 or (
+        status == 403
+        and (
+            response.headers.get("x-ratelimit-remaining") == "0"
+            or "retry-after" in response.headers
+            or "rate limit" in response.text.lower()
+        )
+    ):
+        raise GitHubError(
+            "GITHUB_RATE_LIMIT",
+            429,
+            "GitHub's rate limit was reached. Wait a few minutes and try again.",
+            True,
+        )
+
+    if status in (403, 451):
+        raise GitHubError(
+            "REPO_FORBIDDEN",
+            403,
+            "GitHub refused access to this repository.",
+            False,
+        )
+
     if status >= 500 or status == 408:
-        raise GitHubError("GITHUB_UNAVAILABLE", 502,
-                          "GitHub is temporarily unavailable. Try again.", True)
-    raise GitHubError("BAD_REPO", 400, "GitHub could not provide this repository.", False)
+        raise GitHubError(
+            "GITHUB_UNAVAILABLE",
+            502,
+            "GitHub is temporarily unavailable. Try again.",
+            True,
+        )
+
+    raise GitHubError(
+        "BAD_REPO",
+        400,
+        "GitHub could not provide this repository.",
+        False,
+    )
 
 
 def validate_github_url(url: str) -> tuple[str, str]:
     parsed = urlparse(url)
 
     if parsed.scheme != "https" or parsed.hostname != "github.com":
-        raise RepositoryError("Only public HTTPS GitHub repository URLs are supported.")
+        raise RepositoryError(
+            "Only public HTTPS GitHub repository URLs are supported."
+        )
 
-    parts = [part for part in parsed.path.strip("/").split("/") if part]
+    parts = [
+        part for part in parsed.path.strip("/").split("/") if part
+    ]
 
     if len(parts) < 2:
         raise RepositoryError("Invalid GitHub repository URL.")
@@ -130,7 +178,10 @@ def extract_python_files(archive: bytes) -> dict[str, str]:
                 content_bytes = zf.read(info)
                 total_size += len(content_bytes)
 
-                content = content_bytes.decode("utf-8", errors="replace")
+                content = content_bytes.decode(
+                    "utf-8",
+                    errors="replace",
+                )
 
                 # Remove GitHub's top-level archive directory.
                 relative_path = (
@@ -150,30 +201,52 @@ def extract_python_files(archive: bytes) -> dict[str, str]:
 
     return extracted
 
+
 async def fetch_github_repository(url: str) -> dict[str, str]:
     owner, repo = validate_github_url(url)
+
     api_url = f"https://api.github.com/repos/{owner}/{repo}"
+
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+
+    token = os.getenv("GITHUB_TOKEN", "").strip()
+
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
 
     async with httpx.AsyncClient(timeout=20.0) as client:
         metadata_response = await client.get(
             api_url,
-            headers={"Accept": "application/vnd.github+json"},
-            follow_redirects=True,  # renamed repositories answer with 301
+            headers=headers,
+            follow_redirects=True,
         )
 
         check_github_response(metadata_response)
+
         try:
             metadata = metadata_response.json()
         except ValueError as exc:
-            raise GitHubError("GITHUB_UNAVAILABLE", 502,
-                              "GitHub returned an unreadable response. Try again.", True) from exc
+            raise GitHubError(
+                "GITHUB_UNAVAILABLE",
+                502,
+                "GitHub returned an unreadable response. Try again.",
+                True,
+            ) from exc
 
         if metadata.get("private"):
-            raise RepositoryError("Private repositories are not supported.")
+            raise RepositoryError(
+                "Private repositories are not supported."
+            )
 
         default_branch = metadata.get("default_branch")
+
         if not default_branch:
-            raise RepositoryError("Could not determine the repository's default branch.")
+            raise RepositoryError(
+                "Could not determine the repository's default branch."
+            )
 
         archive_url = (
             f"https://api.github.com/repos/{owner}/{repo}/zipball/"
@@ -182,12 +255,16 @@ async def fetch_github_repository(url: str) -> dict[str, str]:
 
         archive_response = await client.get(
             archive_url,
+            headers=headers,
             follow_redirects=True,
         )
+
         check_github_response(archive_response)
 
         if len(archive_response.content) > MAX_ARCHIVE_SIZE:
-            raise RepositoryError("Repository archive exceeds the 10 MB limit.")
+            raise RepositoryError(
+                "Repository archive exceeds the 10 MB limit."
+            )
 
         files = extract_python_files(archive_response.content)
 

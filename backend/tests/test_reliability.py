@@ -568,7 +568,7 @@ def test_answer_is_delimited_as_untrusted_data(model, asked):
 @pytest.mark.parametrize("reply,status,code,retryable", [
     (httpx.Response(404), 400, "BAD_REPO", False),
     (httpx.Response(403), 403, "REPO_FORBIDDEN", False),
-    (httpx.Response(401), 403, "REPO_FORBIDDEN", False),
+    (httpx.Response(401), 502, "GITHUB_AUTH_FAILED", False),
     (httpx.Response(403, headers={"x-ratelimit-remaining": "0"}), 429, "GITHUB_RATE_LIMIT", True),
     (httpx.Response(403, text="secondary rate limit"), 429, "GITHUB_RATE_LIMIT", True),
     (httpx.Response(429), 429, "GITHUB_RATE_LIMIT", True),
