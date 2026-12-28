@@ -1,5 +1,5 @@
 import json
-
+import logging
 import pytest
 
 from app.services.answer_evaluation_service import AnswerEvaluationError, evaluate_answer
@@ -62,3 +62,41 @@ def test_wrong_value_type_is_not_retried():
     with pytest.raises(AnswerEvaluationError):
         run(judge)
     assert len(judge.prompts) == 1
+def test_validation_failure_logs_safe_diagnostics(caplog):
+    private_marker = "PRIVATE_MODEL_OUTPUT_SENTINEL"
+    bad_response = {
+        **GOOD,
+        "point_reviews": [
+            {
+                "point_id_id": "p0",
+                "status": "covered",
+                "reason": private_marker,
+            },
+            REVIEWS[1],
+        ],
+    }
+    judge = Judge(bad_response, bad_response)
+
+    with caplog.at_level(logging.WARNING, logger="codecourt"):
+        with pytest.raises(AnswerEvaluationError):
+            run(judge)
+
+    records = [
+        json.loads(record.getMessage())
+        for record in caplog.records
+        if record.name == "codecourt"
+        and "evaluation_output_rejected" in record.getMessage()
+    ]
+
+    assert len(records) == 2
+
+    for record in records:
+        assert record["failure_category"] == "schema_validation"
+        assert "extra_forbidden" in record["validation_error_types"]
+        assert "missing" in record["validation_error_types"]
+        assert record["repairable"] is True
+
+    assert [record["attempt"] for record in records] == [1, 2]
+
+    assert private_marker not in caplog.text
+    assert "returns one" not in caplog.text

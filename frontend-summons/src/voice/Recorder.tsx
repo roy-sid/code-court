@@ -94,7 +94,7 @@ export default function Recorder({ language, hasTranscript, onBusy }: { language
       recorder.onstop = async () => {
         release.current()
         if (mine !== run.current) return
-        const audio = new Blob(chunks, { type: recorder.mimeType })
+        const audio = new Blob(chunks, { type: recorder.mimeType || chunks[0]?.type || mimeType })
         if (!audio.size) return fail('No audio was captured.')
         change('transcribing')
         try {

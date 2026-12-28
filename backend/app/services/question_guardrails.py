@@ -13,13 +13,18 @@ import re
 from pydantic import ValidationError
 
 from app.schemas.question import Question
+from app.services.source_lines import docstring_only_lines, split_source_lines
 
-_STANDALONE_KEYWORD_RE = re.compile(r"^(?:try|else|elif)\s*:$")
+_STANDALONE_KEYWORD_RE = re.compile(r"^(?:(?:try|else|elif|finally)\s*:|pass|\.\.\.)$")
 _BRACKET_ONLY_RE = re.compile(r"^[\[\]{}(),;\s]+$")
 
 
 class QuestionValidationError(Exception):
     pass
+
+
+class MalformedQuestionError(QuestionValidationError):
+    """The output is not JSON at all, so the question itself was never judged."""
 
 
 def _get_validated_source_line(
@@ -83,7 +88,7 @@ def validate_question(
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise QuestionValidationError(
+        raise MalformedQuestionError(
             "Generated question is not valid JSON."
         ) from exc
     # Sarvam may include this metadata field in its response.
@@ -97,7 +102,13 @@ def validate_question(
             f"Generated question failed schema validation: {exc}"
         ) from exc
 
-    source_lines = source.splitlines()
+    source_lines = split_source_lines(source)
+    docstring_lines = docstring_only_lines(source)
+
+    cited = [question.evidence_line] + [n for p in question.expected_points for n in p.lines]
+    for line_number in cited:
+        if line_number - start_line + 1 in docstring_lines:
+            raise QuestionValidationError(f"Line {line_number} is docstring-only.")
 
     evidence = _get_validated_source_line(
         question.evidence_line,

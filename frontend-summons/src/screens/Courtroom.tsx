@@ -7,7 +7,7 @@ import Notice from '@/components/Notice'
 import SourceExhibit from '@/components/SourceExhibit'
 import Waiting from '@/components/Waiting'
 import { categoryLabel, difficultyLabel } from '@/lib/copy'
-import { TOTAL_ROUNDS, TrialState } from '@/trial/store'
+import { MAX_ANSWER_LENGTH, TOTAL_ROUNDS, TrialState } from '@/trial/store'
 import { trialStore, useTrial } from '@/trial/useTrial'
 
 export default function Courtroom() {
@@ -89,6 +89,7 @@ function Examination({ state }: { state: TrialState }) {
         {showText && <textarea
           id="answer"
           rows={7}
+          maxLength={MAX_ANSWER_LENGTH}
           value={draft}
           readOnly={lockedAnswer !== null || sending}
           onChange={(e) => trialStore.setDraft(e.target.value)}
@@ -99,7 +100,7 @@ function Examination({ state }: { state: TrialState }) {
         {showText && <p id="answer-help" className={lockedAnswer !== null ? 'border-l-8 border-ultra pl-4 font-bold' : ''}>
           {lockedAnswer !== null
             ? 'The court has your answer on record, so it cannot be edited. Try again to have the same text judged.'
-            : `${draft.length} characters. The judge checks your answer against the source.`}
+            : `${draft.length} of ${MAX_ANSWER_LENGTH} characters. The judge checks your answer against the source.`}
         </p>}
 
         <Notice>

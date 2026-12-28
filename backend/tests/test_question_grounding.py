@@ -24,7 +24,7 @@ def test_grounding_rules_are_sent_on_first_attempt_and_retry():
     with patch.object(question_service, "SarvamService") as service:
         call = service.return_value.generate_structured_response
         call.return_value = "not json"
-        with pytest.raises(question_service.NoValidQuestionError):
+        with pytest.raises(question_service.InconclusiveQuestionError):
             question_service.generate_question("a.py", function)
     assert call.call_count == 2
     for sent in call.call_args_list:

@@ -22,6 +22,39 @@ class RepositoryError(Exception):
     pass
 
 
+class GitHubError(Exception):
+    """A GitHub API failure, already classified for the client."""
+
+    def __init__(self, code: str, status_code: int, message: str, retryable: bool) -> None:
+        super().__init__(message)
+        self.code = code
+        self.status_code = status_code
+        self.message = message
+        self.retryable = retryable
+
+
+def check_github_response(response: httpx.Response) -> None:
+    status = response.status_code
+    if status < 300:
+        return
+    if status in (404, 409, 422):
+        raise RepositoryError("Repository not found, empty or not public.")
+    if status == 429 or (status == 403 and (
+        response.headers.get("x-ratelimit-remaining") == "0"
+        or "retry-after" in response.headers
+        or "rate limit" in response.text.lower()
+    )):
+        raise GitHubError("GITHUB_RATE_LIMIT", 429,
+                          "GitHub's rate limit was reached. Wait a few minutes and try again.", True)
+    if status in (401, 403, 451):
+        raise GitHubError("REPO_FORBIDDEN", 403,
+                          "GitHub refused access to this repository.", False)
+    if status >= 500 or status == 408:
+        raise GitHubError("GITHUB_UNAVAILABLE", 502,
+                          "GitHub is temporarily unavailable. Try again.", True)
+    raise GitHubError("BAD_REPO", 400, "GitHub could not provide this repository.", False)
+
+
 def validate_github_url(url: str) -> tuple[str, str]:
     parsed = urlparse(url)
 
@@ -125,13 +158,15 @@ async def fetch_github_repository(url: str) -> dict[str, str]:
         metadata_response = await client.get(
             api_url,
             headers={"Accept": "application/vnd.github+json"},
+            follow_redirects=True,  # renamed repositories answer with 301
         )
 
-        if metadata_response.status_code == 404:
-            raise RepositoryError("Repository not found or not public.")
-
-        metadata_response.raise_for_status()
-        metadata = metadata_response.json()
+        check_github_response(metadata_response)
+        try:
+            metadata = metadata_response.json()
+        except ValueError as exc:
+            raise GitHubError("GITHUB_UNAVAILABLE", 502,
+                              "GitHub returned an unreadable response. Try again.", True) from exc
 
         if metadata.get("private"):
             raise RepositoryError("Private repositories are not supported.")
@@ -149,7 +184,7 @@ async def fetch_github_repository(url: str) -> dict[str, str]:
             archive_url,
             follow_redirects=True,
         )
-        archive_response.raise_for_status()
+        check_github_response(archive_response)
 
         if len(archive_response.content) > MAX_ARCHIVE_SIZE:
             raise RepositoryError("Repository archive exceeds the 10 MB limit.")

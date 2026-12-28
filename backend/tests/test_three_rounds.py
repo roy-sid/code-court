@@ -59,8 +59,8 @@ def test_three_rounds_with_recovery_and_no_fourth():
             assert failure.value.retryable and judge.calls == 2
         result = submit()
         assert (result["round_number"], result["trial_finished"]) == (number, number == 3)
-        with pytest.raises(TrialError):
-            submit()
+        calls = judge.calls
+        assert submit() == result and judge.calls == calls  # replayed, not re-judged
 
     with pytest.raises(TrialError):
         manager.generate_next_question(trial.trial_id, generator=generator)
@@ -68,7 +68,7 @@ def test_three_rounds_with_recovery_and_no_fourth():
 
 def test_truncated_twice_stops_after_two_calls():
     judge = Judge(RuntimeError("truncated"), RuntimeError("truncated"))
-    with pytest.raises(Exception, match="unavailable"):
+    with pytest.raises(Exception, match="truncated"):
         evaluate_answer(
             question="What is returned?", file_path="a.py", function_name="f", start_line=1,
             end_line=2, function_source="def f():\n    return 1",

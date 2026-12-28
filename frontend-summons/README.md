@@ -15,7 +15,7 @@ npm ci
 npm run dev        # http://localhost:5173
 ```
 
-`npm run typecheck` checks types. `npm run build` writes `dist/`.
+`npm run typecheck` checks types. `npm test` runs the store tests. `npm run build` writes `dist/`.
 
 ## Deploying
 
@@ -36,10 +36,13 @@ that forwards `/api` to the backend. The dev and preview servers already do this
 ## Behaviour worth knowing
 
 - One request runs at a time. Responses from an abandoned trial are ignored.
-- `BUSY` is retried automatically after 1, 2 and 4 seconds.
-- After `EVALUATION_FAILED` or `SARVAM_UNAVAILABLE` on an answer, the backend
+- `BUSY` is retried automatically with growing delays, for about 90 seconds.
+- After `EVALUATION_FAILED`, `SARVAM_UNAVAILABLE`, `COURT_TIMEOUT` or `SARVAM_MISCONFIGURED`
+  on an answer, the backend
   has already stored that answer, so the box becomes read-only and Try again
   resends the same text.
 - `NO_VALID_QUESTION` offers Try again only when the backend says `retryable`.
 - A page refresh ends the trial. The API has no endpoint to restore one.
-- Text only. The API has no speech routes.
+- After a lost connection, Try again resends the same request and receives the stored
+  question or verdict.
+- Speech uses `/api/v1/voice/`; see `VOICE.md`.

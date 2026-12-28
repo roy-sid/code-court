@@ -4,6 +4,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.services.language import Language
 
+# A 29 s spoken answer is a few hundred characters; this leaves ample room to type.
+MAX_ANSWER_LENGTH = 4000
+
 
 class CreateTrialRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -35,7 +38,7 @@ class SubmitAnswerRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     question_id: str = Field(min_length=1)
-    answer: str
+    answer: str = Field(max_length=MAX_ANSWER_LENGTH)
 
 
 class PublicFalseClaim(BaseModel):

@@ -52,8 +52,9 @@ def test_repaired_but_unsupported_is_rejected():
     assert run(reviewer)["accepted"] is False
 
 
-def test_wrong_type_is_not_retried():
-    reviewer = Reviewer(response(review("p0"), review("p1", "yes")))
+def test_wrong_type_gets_one_repair_and_is_never_coerced():
+    bad = response(review("p0"), review("p1", "yes"))
+    reviewer = Reviewer(bad, bad)
     with pytest.raises(AnswerKeyValidationError):
         run(reviewer)
-    assert len(reviewer.prompts) == 1
+    assert len(reviewer.prompts) == 2

@@ -39,6 +39,12 @@ class Question(BaseModel):
         points: list[ExpectedPoint],
     ) -> list[ExpectedPoint]:
         seen_ids: set[str] = set()
+        seen_texts: set[str] = set()
+        for point in points:
+            text = " ".join(point.text.split()).casefold().rstrip(" .!;,")
+            if text in seen_texts:
+                raise ValueError("Duplicate expected point text.")
+            seen_texts.add(text)
         for point in points:
             if point.id in seen_ids:
                 raise ValueError(

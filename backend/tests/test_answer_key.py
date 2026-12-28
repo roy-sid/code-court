@@ -2,6 +2,9 @@ import json
 
 import pytest
 
+from app.services import llm
+from app.services.llm import ProviderUnavailableError
+
 from app.services.answer_key_service import (
     ANSWER_KEY_SYSTEM_PROMPT,
     AnswerKeyValidationError,
@@ -243,20 +246,19 @@ def test_validate_answer_key_sends_source_question_and_points():
     assert '"lines": [' in user_prompt
 
 
-def test_validate_answer_key_model_failure_raises_error():
+def test_validate_answer_key_model_failure_raises_provider_error():
+    # A provider failure must not look like a verdict on the question (B3).
     payload = make_question_payload_1()
 
     def failing_handler(sys_prompt, user_prompt):
         raise RuntimeError("API timeout")
 
-    service = FakeSarvamService(failing_handler)
-
-    with pytest.raises(AnswerKeyValidationError, match="model call failed"):
+    with pytest.raises(ProviderUnavailableError):
         validate_answer_key(
             numbered_source="10|def parse_ratio(num, den):",
             question=payload["question"],
             expected_points=payload["expected_points"],
-            service=service,
+            service=FakeSarvamService(failing_handler),
         )
 
 
@@ -339,105 +341,58 @@ def test_both_candidates_rejected_raises_503_error(monkeypatch):
 
 
 def test_generation_model_failure_retries_then_succeeds(monkeypatch):
-    gen_attempts = 0
-    review_calls = 0
-
-    def mock_init(self):
-        pass
+    calls = []
 
     def mock_generate(self, system_prompt, user_prompt):
-        nonlocal gen_attempts, review_calls
+        calls.append(system_prompt)
+        if len(calls) == 1:
+            raise ProviderUnavailableError("server", status=503, transient=True)
         if system_prompt == ANSWER_KEY_SYSTEM_PROMPT:
-            review_calls += 1
             return json.dumps(make_review_payload())
-
-        gen_attempts += 1
-        if gen_attempts == 1:
-            raise RuntimeError("Transient Sarvam failure")
         return json.dumps(make_question_payload_1())
 
-    monkeypatch.setattr(SarvamService, "__init__", mock_init)
-    monkeypatch.setattr(
-        SarvamService,
-        "generate_structured_response",
-        mock_generate,
-    )
+    monkeypatch.setattr(llm.time, "sleep", lambda _: None)
+    monkeypatch.setattr(SarvamService, "__init__", lambda self: None)
+    monkeypatch.setattr(SarvamService, "generate_structured_response", mock_generate)
 
     result = generate_question(CANDIDATE_1["file_path"], CANDIDATE_1)
 
-    assert gen_attempts == 2
-    assert review_calls == 1
+    assert len(calls) == 3
     assert result["file_path"] == "app/math_utils.py"
-    assert "expected_points" not in result["question"]
 
 
-def test_generation_fails_twice_then_falls_back_to_second_candidate(monkeypatch):
-    c1_attempts = 0
-    c2_attempts = 0
-
-    def mock_init(self):
-        pass
+def test_generation_provider_failure_does_not_fall_back(monkeypatch):
+    calls = []
 
     def mock_generate(self, system_prompt, user_prompt):
-        nonlocal c1_attempts, c2_attempts
-        if system_prompt == ANSWER_KEY_SYSTEM_PROMPT:
-            return json.dumps(make_review_payload())
+        calls.append(user_prompt)
+        raise RuntimeError("Model failure on candidate 1")
 
-        if "FUNCTION: parse_ratio" in user_prompt:
-            c1_attempts += 1
-            raise RuntimeError("Model failure on candidate 1")
+    monkeypatch.setattr(SarvamService, "__init__", lambda self: None)
+    monkeypatch.setattr(SarvamService, "generate_structured_response", mock_generate)
 
-        c2_attempts += 1
-        return json.dumps(make_question_payload_2())
+    with pytest.raises(ProviderUnavailableError):
+        generate_question(CANDIDATE_1["file_path"], CANDIDATE_1, [CANDIDATE_2])
 
-    monkeypatch.setattr(SarvamService, "__init__", mock_init)
-    monkeypatch.setattr(
-        SarvamService,
-        "generate_structured_response",
-        mock_generate,
-    )
-
-    result = generate_question(
-        CANDIDATE_1["file_path"],
-        CANDIDATE_1,
-        fallback_candidates=[CANDIDATE_2],
-    )
-
-    assert c1_attempts == 2
-    assert c2_attempts == 1
-    assert result["file_path"] == "app/config.py"
-    assert "expected_points" not in result["question"]
+    assert len(calls) == 1
 
 
-def test_answer_key_model_failure_fails_closed_and_tries_next_candidate(monkeypatch):
-    def mock_init(self):
-        pass
-
+def test_answer_key_provider_failure_preserves_candidate(monkeypatch):
     def mock_generate(self, system_prompt, user_prompt):
         if system_prompt == ANSWER_KEY_SYSTEM_PROMPT:
-            if "parse_ratio" in user_prompt:
-                raise RuntimeError("Reviewer call failed")
-            return json.dumps(make_review_payload())
+            raise RuntimeError("Reviewer call failed")
+        assert "parse_ratio" in user_prompt, "must not move to another candidate"
+        return json.dumps(make_question_payload_1())
 
-        if "FUNCTION: parse_ratio" in user_prompt:
-            return json.dumps(make_question_payload_1())
-        return json.dumps(make_question_payload_2())
+    monkeypatch.setattr(SarvamService, "__init__", lambda self: None)
+    monkeypatch.setattr(SarvamService, "generate_structured_response", mock_generate)
 
-    monkeypatch.setattr(SarvamService, "__init__", mock_init)
-    monkeypatch.setattr(
-        SarvamService,
-        "generate_structured_response",
-        mock_generate,
-    )
+    with pytest.raises(ProviderUnavailableError) as failure:
+        generate_question(CANDIDATE_1["file_path"], CANDIDATE_1, [CANDIDATE_2])
 
-    result = generate_question(
-        CANDIDATE_1["file_path"],
-        CANDIDATE_1,
-        fallback_candidates=[CANDIDATE_2],
-    )
+    assert failure.value.rejected == []
 
-    assert result["file_path"] == "app/config.py"
-    assert "expected_points" not in result["question"]
+
 def test_truncated_answer_key_response_retries_and_succeeds():
     payload = make_question_payload_1()
     attempts = 0

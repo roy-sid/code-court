@@ -48,11 +48,10 @@ def test_unsupported_on_retry_is_rejected():
     assert run(reviewer)["accepted"] is False
 
 
-def test_other_validation_errors_are_not_retried():
-    reviewer = Reviewer("not json")
-    with pytest.raises(AnswerKeyValidationError):
-        run(reviewer)
-    assert len(reviewer.prompts) == 1
+def test_invalid_json_gets_one_repair():
+    reviewer = Reviewer("not json", review("p0", "p1"))
+    assert run(reviewer)["accepted"] is True
+    assert len(reviewer.prompts) == 2
 
 
 def test_truncation_retry_still_applies_to_the_retry_call():

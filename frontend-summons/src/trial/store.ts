@@ -5,7 +5,11 @@ import { api, ApiError } from '@/api/client'
 import type { Evaluation, Language, TrialQuestion } from '@/api/types'
 
 export const TOTAL_ROUNDS = 3 // MAX_ROUNDS in the backend
-const BUSY_RETRY_DELAYS = [1000, 2000, 4000]
+// About 90 s in total: the backend's longest operation deadline.
+const BUSY_RETRY_DELAYS = [1000, 2000, 4000, 8000, 16000, 30000, 30000]
+export const MAX_ANSWER_LENGTH = 4000 // MAX_ANSWER_LENGTH in the backend
+// The backend stored the answer before failing, so only that text is accepted now.
+const ANSWER_ON_RECORD = ['EVALUATION_FAILED', 'SARVAM_UNAVAILABLE', 'SARVAM_MISCONFIGURED', 'COURT_TIMEOUT']
 
 export type Operation = 'create' | 'question' | 'answer'
 
@@ -91,11 +95,9 @@ export function createTrialStore() {
 
   let sentAnswer = ''
   function recordFailedAnswer(error: ApiError) {
-    // The backend stores the answer before evaluating, so both of these mean
-    // "committed": a different answer would now be rejected.
-    if (error.code === 'EVALUATION_FAILED' || error.code === 'SARVAM_UNAVAILABLE') {
-      set({ lockedAnswer: sentAnswer })
-    } else if (error.code === 'NETWORK' || error.code === 'UNEXPECTED_RESPONSE') {
+    if (ANSWER_ON_RECORD.includes(error.code)) {
+      set({ lockedAnswer: sentAnswer, draft: sentAnswer })
+    } else if (['NETWORK', 'UNEXPECTED_RESPONSE', 'BUSY'].includes(error.code)) {
       set({ unconfirmedAnswer: state.unconfirmedAnswer ?? sentAnswer })
     }
   }
@@ -104,6 +106,8 @@ export function createTrialStore() {
     const { trial } = state
     if (!trial) return Promise.resolve()
     return run('question', () => api.nextQuestion(trial.id), (question) => {
+      // The server repeats an unanswered question: keep what was typed for it.
+      if (question.question_id === state.question?.question_id) return set({ question })
       set({
         screen: 'courtroom',
         question,
@@ -170,7 +174,8 @@ export function createTrialStore() {
       const op = state.error?.op
       if (op === 'create') void createTrial(lastRepoUrl)
       if (op === 'question') void fetchQuestion()
-      if (op === 'answer') void submit(state.lockedAnswer ?? state.draft)
+      // Resend exactly what was sent, so a committed verdict can be recovered.
+      if (op === 'answer') void submit(state.lockedAnswer ?? sentAnswer)
     },
     dismissError: () => set({ error: null }),
     reset() {

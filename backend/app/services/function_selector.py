@@ -1,6 +1,8 @@
 import ast
 from typing import Any
 
+from app.services.source_lines import split_source_lines
+
 
 EXCLUDED_PATH_PARTS = {
     "tests",
@@ -75,7 +77,7 @@ def select_candidate_functions(
 
         for function in file.get("functions", []):
             source = function.get("source", "")
-            line_count = len(source.splitlines())
+            line_count = len(split_source_lines(source))
 
             if line_count < 4:
                 continue

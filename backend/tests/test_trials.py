@@ -309,17 +309,15 @@ def test_generate_question_sarvam_unavailable(monkeypatch, isolated_manager):
     assert manager.get_trial(trial_id).stage == TrialStage.READY
 
 
-def test_question_request_in_wrong_stage(monkeypatch, isolated_manager):
-    trial_data = _create_sample_trial(monkeypatch)
-    trial_id = trial_data["trial_id"]
+def test_repeated_question_request_returns_the_same_question(monkeypatch, isolated_manager):
+    trial_id = _create_sample_trial(monkeypatch)["trial_id"]
     monkeypatch.setattr(routes, "generate_question", lambda fp, fn, fallback_candidates=None: make_generated_result(fp, fn))
 
     first = client.post(f"/api/v1/trials/{trial_id}/question")
-    assert first.status_code == 200
-
     second = client.post(f"/api/v1/trials/{trial_id}/question")
-    assert second.status_code == 409
-    assert second.json()["code"] == "WRONG_STAGE"
+
+    assert first.status_code == second.status_code == 200
+    assert first.json() == second.json()
 
 
 def test_answer_submission_in_wrong_stage(monkeypatch, isolated_manager):
@@ -489,8 +487,8 @@ def test_failed_evaluation_preserves_answer_and_allows_retry(monkeypatch, isolat
 
     # Cannot generate another question while evaluation is pending retry.
     next_q = client.post(f"/api/v1/trials/{trial_id}/question")
-    assert next_q.status_code == 409
-    assert next_q.json()["code"] == "WRONG_STAGE"
+    assert next_q.status_code == 200
+    assert next_q.json()["number"] == 1
 
     # Cannot overwrite the preserved answer with a different answer.
     overwrite = client.post(

@@ -2,6 +2,7 @@ import httpx
 from fastapi import APIRouter, status
 from fastapi.concurrency import run_in_threadpool
 
+from app.core.log import log_event
 from app.schemas.trial import (
     CreateTrialRequest,
     CreateTrialResponse,
@@ -14,6 +15,7 @@ from app.services.answer_evaluation_service import evaluate_answer
 from app.services.function_selector import select_candidate_functions
 from app.services.question_service import generate_question
 from app.services.repository_service import (
+    GitHubError,
     RepositoryError,
     fetch_github_repository,
 )
@@ -46,12 +48,21 @@ async def create_trial(request: CreateTrialRequest):
             message="Repository could not be loaded. Ensure it is a valid public GitHub repository.",
             retryable=False,
         ) from exc
-    except httpx.HTTPError as exc:
+    except GitHubError as exc:
+        log_event("github_error", error_category=exc.code, provider_status=exc.status_code)
         raise TrialError(
-            status_code=400,
-            code="BAD_REPO",
-            message="Repository could not be retrieved from GitHub.",
-            retryable=False,
+            status_code=exc.status_code,
+            code=exc.code,
+            message=exc.message,
+            retryable=exc.retryable,
+        ) from exc
+    except httpx.HTTPError as exc:
+        log_event("github_error", error_category=type(exc).__name__)
+        raise TrialError(
+            status_code=502,
+            code="GITHUB_UNAVAILABLE",
+            message="Could not reach GitHub. Check the connection and try again.",
+            retryable=True,
         ) from exc
 
     try:

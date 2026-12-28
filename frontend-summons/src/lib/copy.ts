@@ -30,6 +30,14 @@ const headlines: Record<string, string> = {
   TRIAL_NOT_FOUND: 'This trial has expired',
   WRONG_STAGE: 'The court has moved on',
   INVALID_ANSWER: 'Write an answer first',
+  ANSWER_TOO_LONG: 'That answer is too long',
+  NOT_ENOUGH_FUNCTIONS: 'Not enough code to examine',
+  GITHUB_RATE_LIMIT: 'GitHub is rate limiting us',
+  GITHUB_UNAVAILABLE: 'GitHub is unreachable',
+  REPO_FORBIDDEN: 'GitHub refused access',
+  SARVAM_MISCONFIGURED: 'The judge is not set up',
+  COURT_TIMEOUT: 'The judge took too long',
+  MODEL_OUTPUT_INVALID: 'The judge spoke unclearly',
   NETWORK: 'No connection to the court',
 }
 

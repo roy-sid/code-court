@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react'
 import Button from '@/components/Button'
 import Notice from '@/components/Notice'
+import StartOver from '@/components/StartOver'
 import Waiting from '@/components/Waiting'
 import { isGithubRepoUrl } from '@/lib/copy'
 import { trialStore, useTrial } from '@/trial/useTrial'
@@ -81,7 +82,12 @@ export default function Landing() {
             {pending === 'create' ? 'Reading repository' : 'Open trial'}
           </Button>
           <div className="space-y-4 text-ink">
-            {pending === 'create' && <Waiting label="Fetching and analysing your code" />}
+            {pending === 'create' && (
+              <>
+                <Waiting label="Fetching and analysing your code" />
+                <div className="bg-paper p-3"><StartOver /></div>
+              </>
+            )}
             <Notice />
           </div>
         </form>
