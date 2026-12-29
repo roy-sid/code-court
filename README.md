@@ -1,100 +1,272 @@
 # Code Court
 
-Voice-first code examination: FastAPI backend (`backend/`) and React frontend (`frontend-summons/`).
+### Your code. Your defence. Your verdict.
 
-## Run locally
+**A voice-first AI technical examination platform that puts your GitHub repository on trial.**
 
-Needs Python 3.11+, [uv](https://docs.astral.sh/uv/) and Node 18+. Use two terminals.
+AI can write your code. But can you defend it?
+
+Code Court analyses your Python repository and puts you through a technical examination. An AI judge asks questions grounded in your actual implementation and evaluates your spoken or typed answers.
+
+Build a deeper understanding of your codebase. Practise explaining engineering decisions. Learn to defend the software you create, including code built with AI assistance.
+
+[Live Application](https://code-court-final.vercel.app) · [Watch Demo](https://youtu.be/HLqPyIfBLeg) · [Source Code](https://github.com/roy-sid/code-court)
+
+---
+
+## See Code Court in Action
+
+### Landing Page
+
+![Code Court landing page](docs/images/landing-page.webp)
+
+### Charge Sheet
+
+![Code Court Charge Sheet](docs/images/charge-sheet.webp)
+
+---
+
+## How It Works
+
+1. **Submit a repository:** Sign in and provide a public GitHub repository containing Python code.
+2. **Configure the trial:** Choose 3–50 questions, an examination mode, and English, Hindi or Hinglish.
+3. **Analyse the code:** Python AST analysis extracts relevant source context without executing submitted code.
+4. **Generate questions:** Sarvam 105B generates source-grounded questions and reference answer points. Candidates pass through validation and review.
+5. **Defend your code:** Answer the AI judge through your microphone or by typing. Saaras V4 transcribes spoken answers.
+6. **Get evaluated:** Sarvam evaluates answers against expected concepts and repository evidence. Python calculates scores and verdicts deterministically.
+7. **Review your Charge Sheet:** See your score, verdict, mastery rating, strengths, weaknesses and study recommendations.
+8. **Retrial:** Schedule another examination after 24 or 48 hours to revisit weak areas and track progress.
+
+---
+
+## Key Features
+
+- **Source-grounded questioning:** Questions are generated from the submitted repository rather than generic programming quizzes.
+- **Examination modes:**
+  - **Standard:** Follows the prepared examination order.
+  - **Shuffle:** Randomises the question order.
+  - **Third Degree:** Includes all successfully validated questions available from the repository, up to 50.
+- **Voice and text answers:** Speak or type your technical explanations.
+- **Multilingual interaction:** English, Hindi and Hinglish examination modes.
+- **AI-powered evaluation:** Structured evaluation against expected answer points and source evidence.
+- **Deterministic scoring:** Python controls score calculation and verdict thresholds.
+- **Case Files:** Access previous examinations and detailed records.
+- **Retrial accountability:** Scheduled retrials and tracking of previously missed concepts.
+
+---
+
+## Powered by Sarvam AI
+
+| Product | Purpose |
+|---|---|
+| **Sarvam 105B** | Generates technical questions, reference answers and evaluates candidate responses. |
+| **Saaras V4** | Speech-to-text transcription for spoken answers, including code-mixed Hinglish. |
+| **Bulbul V4 Flash** | Text-to-speech for the AI judge's questions and feedback. |
+
+The language model handles semantic evaluation, but it does not control trial state or calculate the final numerical score.
+
+---
+
+## Engineering Design
+
+Code Court separates language-model reasoning from deterministic application logic.
+
+**Repository analysis:** Python's AST parses source files to identify functions, classes and relevant implementation context. Submitted code is never executed.
+
+**Question validation:** Generated questions and expected answer points undergo structural and source-evidence checks. Invalid or unsupported candidates can be rejected.
+
+**Answer evaluation:** Structured model responses identify covered, partial, missing and incorrect expected answer points.
+
+**Deterministic scoring:** Python calculates the final score. Passing requires:
+
+- Overall score of at least 60/100.
+- Critical-category average of at least 50/100 when Critical questions apply.
+
+**Reliability:** Pydantic validation, bounded model retries, preserved submitted answers on evaluation failure, PostgreSQL persistence and database leases help protect examination state.
+
+---
+
+## Architecture
+
+Code Court follows a modular architecture that separates repository analysis, AI-powered reasoning, speech processing and deterministic trial management.
+
+```text
+Developer
+    |
+    v
+React + TypeScript Frontend
+    |
+    v
+FastAPI Backend
+    |
+    +---- GitHub Repository Service
+    |          |
+    |          v
+    |      Python AST Analysis
+    |          |
+    |          v
+    |      Function Selection
+    |          |
+    |          v
+    |      Question Generation
+    |          |
+    |          v
+    |      Validation and Review
+    |
+    +---- Sarvam 105B
+    |          |
+    |          +---- Question Generation
+    |          +---- Answer Evaluation
+    |
+    +---- Saaras V4 (Speech-to-Text)
+    |
+    +---- Bulbul V4 Flash (Text-to-Speech)
+    |
+    +---- Python Scoring and Trial Management
+                 |
+                 v
+             PostgreSQL
+```
+
+### Technology Stack
+### Technology Stack
+
+- **Backend:** Python, FastAPI, Pydantic, SQLAlchemy, Alembic
+- **Frontend:** React 18, TypeScript, Vite, Tailwind CSS
+- **Database:** PostgreSQL
+- **AI:** Sarvam 105B, Saaras V4, Bulbul V4 Flash
+- **Deployment:** Vercel and Render
+
+---
+
+## Run Locally
+
+### Prerequisites
+
+- Python 3.11+
+- [uv](https://docs.astral.sh/uv/)
+- Node.js 18+ and npm
+- PostgreSQL
+- Sarvam API key
+
+### 1. Clone the repository
 
 ```bash
-# Terminal 1
-cd backend
-cp .env.example .env          # Windows: copy .env.example .env
-# open .env and put your key after SARVAM_API_KEY=
-uv sync
-uv run python -m scripts.live_check    # real Sarvam calls; all lines should say PASS
-uv run uvicorn app.main:app --port 8000
+git clone https://github.com/roy-sid/code-court.git
+cd code-court
+```
 
-# Terminal 2
+### 2. Configure the backend
+
+```bash
+cd backend
+```
+
+Create `backend/.env` from `.env.example` and configure:
+
+```env
+SARVAM_API_KEY=your_sarvam_api_key
+DATABASE_URL=your_postgresql_connection_string
+```
+
+Refer to `.env.example` for additional configuration. Never commit secrets.
+
+### 3. Install dependencies and migrate
+
+From `backend/`:
+
+```bash
+uv sync
+uv run alembic upgrade head
+```
+
+### 4. Start the backend
+
+```bash
+uv run uvicorn app.main:app --reload --port 8000
+```
+
+### 5. Start the frontend
+
+Open another terminal from the repository root:
+
+```bash
 cd frontend-summons
 npm ci
-npm run dev                   # open http://localhost:5173
+npm run dev
 ```
 
-## Test (no key needed)
+Open `http://localhost:5173`.
+
+---
+
+## Testing
+
+### Backend
 
 ```bash
-cd backend && uv run pytest -q
-cd frontend-summons && npm run typecheck && npm test && npm run build
+cd backend
+uv run pytest -q
 ```
 
-Optional browser test (fake Sarvam, GitHub and microphone). It needs Python Playwright
-(`pip install playwright && playwright install chromium`) and ports 8000 and 4173 free:
+### Frontend
 
 ```bash
-cd backend && uv run python ../e2e/fake_server.py               # terminal 1
-cd frontend-summons && npm run build && npx vite preview        # terminal 2
-python e2e/browser_test.py http://localhost:4173                # terminal 3
+cd frontend-summons
+npm run typecheck
+npm test
+npm run build
 ```
 
-## Deploy: rules that matter
+### Recorded release results
 
-- Run one backend process (`--workers 1`, one instance): active trials are cached and locked in
-  that process, and rate limits are counted there.
-- Set `DATABASE_URL` (PostgreSQL) and run `cd backend && uv run alembic upgrade head` before each
-  deploy. This turns on accounts, saved trials, report cards and history.
-- **Without `DATABASE_URL`** there is no login and no rate limit, a restart loses all trials, and
-  anyone with the URL can spend your Sarvam credits.
-- With a database, trials survive a restart. A page refresh restores the current trial in the same
-  browser (not unsent typed text or recordings). Trials expire after 2 hours without activity.
-- Rate limits: 5 sign-in attempts per email and 120 signed-in requests per user, per minute.
-- Serve over HTTPS, with `/api` on the frontend's origin. Proxy timeout at least 120 seconds.
-- Keep `SARVAM_API_KEY` and `DATABASE_URL` in the host's secret settings.
-- Without `GITHUB_TOKEN`, GitHub allows 60 requests per hour per server IP.
+| Test | Result |
+|---|---:|
+| Backend tests | 354 passed, 1 skipped |
+| Additional PostgreSQL tests | 10 passed |
+| Frontend tests | 12 passed |
+| Frontend typecheck | Passed |
+| Frontend production build | Passed |
+| Fake-provider browser journeys | Passed |
+| Database migration cycle | Passed |
 
-Browser journey (needs a throwaway database): set `DATABASE_URL`, migrate, then from `backend` run
-`uv run python ../e2e/fake_server.py`, start the preview, and run `python e2e/journey_test.py`.
+See [TEST_REPORT.md](TEST_REPORT.md) for details.
 
-See `PHASE1_CHANGES.md` for `SARVAM_STRUCTURED_OUTPUT` and the reliability probe, and
-`docs/NEXT_RELEASE_PLAN.md` for what comes next.
+These automated tests use mocked providers. They do not establish live provider reliability.
 
-`PHASE2_CHANGES.md` describes the question bank command (`scripts.build_bank`).
+---
 
-## Request limits
+## Deployment
 
-| Operation | Most model calls (= HTTP requests) | Deadline | Usual calls |
-|---|---|---|---|
-| One question | 6 | 90 s | 2 |
-| One answer | 3 | 60 s | 1 |
-| Three rounds without pressing Try again | 27 | | 9 |
+| Component | Platform | URL |
+|---|---|---|
+| Frontend | Vercel | [code-court-final.vercel.app](https://code-court-final.vercel.app) |
+| Backend | Render | [code-court-api-final.onrender.com](https://code-court-api-final.onrender.com) |
 
-A single call times out after 45 s. Each Try again is a new request with a new budget.
-Speech is separate: usually 3 transcriptions and 6 syntheses per trial; the Sarvam SDK may
-retry each up to 2 more times. Recordings are limited to 29 s and 2 MB, typed answers to
-4,000 characters.
+PostgreSQL is required for persistent accounts and examination history. Database migrations must be applied during deployment.
 
-## Other limits
+The current rate-limiting implementation is process-local, so a single backend process and instance is the conservative deployment configuration.
 
-- The answer-key review is done by a model. It is a filter, not proof that a question is correct.
-  Checking a line number does not prove the line supports the claim.
-- A repository with only 3 or 4 suitable functions can become unfinishable if the reviewer
-  rejects some of them. Use one with 6 or more for demos.
-- An abandoned trial keeps one of the 50 slots for 2 hours.
-- The deadline is checked between calls and applied as the network timeout of each call.
+---
 
-## Accounts and database (this release)
-Set `DATABASE_URL` for the backend, then:
+## Known Limitations
 
-    cd backend && uv sync && uv run alembic upgrade head
+- Repository analysis currently targets public GitHub repositories containing Python source code.
+- Static analysis does not establish runtime behaviour.
+- Question generation and answer evaluation depend on model output and available source context.
+- Question selection, ranking and concept matching use heuristics rather than a complete semantic dependency graph.
+- Preparation interrupted during repository analysis requires the user to reconnect the repository.
+- Rate limits are not shared across backend processes.
+- Database leases can temporarily block a trial after a worker crash until the lease expires.
+- Live Sarvam 105B, Saaras V4, Bulbul V4 Flash, GitHub and SMTP integrations were not verified in the recorded release test report.
+- Real email delivery and HTTPS deployment were also not verified in that report.
 
-Run the migration before each deploy. See IMPLEMENTATION_STATUS.md for what is incomplete.
+---
 
-## Password reset
-Set `APP_URL` and `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` (STARTTLS).
+## Project Philosophy
 
-## Sessions
-Cookies are Secure by default: serve over HTTPS with /api on the same origin. Run `alembic upgrade head` (0005).
+Using AI to build software should not replace understanding the software itself.
 
-## Live checks
-`cd backend && uv run python scripts/verify_live.py <repo_url>` (set GITHUB_TOKEN and SARVAM_API_KEY; voice checks cost credits).
-Setting SMTP_HOST also turns on email verification.
+Code Court gives developers a place to practise explaining their code, reasoning about its behaviour and defending their engineering decisions.
+
+**Your code. Your defence. Your verdict.**
