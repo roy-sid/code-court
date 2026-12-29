@@ -256,6 +256,8 @@ def test_generate_question_success_hides_private_fields(monkeypatch, isolated_ma
         "start_line",
         "end_line",
         "source",
+        "importance",
+        "total",
     }
     assert body["number"] == 1
     assert "expected_points" not in body

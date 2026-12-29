@@ -44,7 +44,7 @@ def test_observed_failures_are_repaired(bad, error):
     judge = Judge(bad, GOOD)
     assert run(judge)["score"] == 100
     prompt = judge.prompts[1]
-    for part in (error, "REQUIRED JSON SCHEMA", "REQUIRED POINT IDS: p0, p1", json.dumps(bad)):
+    for part in (error, "REQUIRED POINT IDS: p0, p1", json.dumps(bad)):
         assert part in prompt
 
 
@@ -57,11 +57,11 @@ def test_second_bad_response_fails_closed(bad):
     assert len(judge.prompts) <= 3
 
 
-def test_wrong_value_type_is_not_retried():
-    judge = Judge({**GOOD, "overall_feedback": 5})
+def test_wrong_value_type_is_repaired_only_once():
+    judge = Judge({**GOOD, "overall_feedback": 5}, {**GOOD, "overall_feedback": 5})
     with pytest.raises(AnswerEvaluationError):
         run(judge)
-    assert len(judge.prompts) == 1
+    assert len(judge.prompts) == 2
 def test_validation_failure_logs_safe_diagnostics(caplog):
     private_marker = "PRIVATE_MODEL_OUTPUT_SENTINEL"
     bad_response = {
@@ -94,7 +94,7 @@ def test_validation_failure_logs_safe_diagnostics(caplog):
         assert record["failure_category"] == "schema_validation"
         assert "extra_forbidden" in record["validation_error_types"]
         assert "missing" in record["validation_error_types"]
-        assert record["repairable"] is True
+        assert record["structural_fault"] is True
 
     assert [record["attempt"] for record in records] == [1, 2]
 

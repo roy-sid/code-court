@@ -19,7 +19,7 @@ export default function Courtroom() {
       <div className="flex items-baseline justify-between bg-ink px-5 py-2 text-paper md:block md:px-4 md:py-6 md:text-center">
         <span className="display block text-6xl md:text-[120px]" aria-hidden="true">{question?.number ?? '?'}</span>
         <span className="whitespace-nowrap font-bold md:text-sm">
-          {question ? `Round ${question.number} of ${TOTAL_ROUNDS}` : 'Next round'}
+          {question ? `Round ${question.number} of ${question.total ?? TOTAL_ROUNDS}, ${question.importance ?? 'important'}` : 'Next round'}
         </span>
       </div>
 

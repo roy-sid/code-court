@@ -48,8 +48,8 @@ def test_still_incomplete_fails_after_one_retry():
 
 
 @pytest.mark.parametrize("bad", ["not json", FULL.replace('"Good."', "5")])
-def test_unrelated_errors_are_not_retried(bad):
-    judge = Judge(bad)
+def test_invalid_output_gets_one_repair_and_then_fails(bad):
+    judge = Judge(bad, bad)
     with pytest.raises(AnswerEvaluationError):
         run(judge)
-    assert len(judge.prompts) == 1
+    assert len(judge.prompts) == 2

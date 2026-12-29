@@ -80,7 +80,10 @@ test('after a network failure Try again resends the same question and answer', a
   assert.equal(store.getState().screen, 'verdict')
 })
 
-for (const code of ['EVALUATION_FAILED', 'SARVAM_UNAVAILABLE', 'COURT_TIMEOUT', 'SARVAM_MISCONFIGURED']) {
+for (const code of [
+  'EVALUATION_FAILED', 'EVALUATION_CALL_LIMIT', 'EVALUATION_BUDGET_EXHAUSTED',
+  'SARVAM_UNAVAILABLE', 'COURT_TIMEOUT', 'SARVAM_MISCONFIGURED',
+]) {
   test(`the recorded answer is locked after ${code}`, async () => {
     submit = fail(code)
     const store = await atQuestion()

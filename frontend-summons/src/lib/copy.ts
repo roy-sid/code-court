@@ -38,6 +38,10 @@ const headlines: Record<string, string> = {
   SARVAM_MISCONFIGURED: 'The judge is not set up',
   COURT_TIMEOUT: 'The judge took too long',
   MODEL_OUTPUT_INVALID: 'The judge spoke unclearly',
+  QUESTION_CALL_LIMIT: 'No question could be drawn up',
+  QUESTION_BUDGET_EXHAUSTED: 'No question could be drawn up',
+  EVALUATION_CALL_LIMIT: 'The judge could not rule',
+  EVALUATION_BUDGET_EXHAUSTED: 'The judge could not rule',
   NETWORK: 'No connection to the court',
 }
 

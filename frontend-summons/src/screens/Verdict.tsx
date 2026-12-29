@@ -15,7 +15,7 @@ const slabTone: Record<VerdictKind, string> = {
 }
 
 export default function Verdict() {
-  const { evaluation, question, finished, language } = useTrial()
+  const { evaluation, question, finished, language, report } = useTrial()
   if (!evaluation || !question) return null
 
   const marked = evaluation.false_claims.flatMap((claim) => claim.source_lines)
@@ -26,7 +26,7 @@ export default function Verdict() {
       <div className="overflow-hidden border-b-[3px] border-ink">
         <div className={`slam px-5 py-8 md:px-8 md:py-10 ${slabTone[evaluation.verdict]}`} data-verdict={evaluation.verdict}>
           <p className="text-lg font-bold">
-            Round {question.number} of {TOTAL_ROUNDS}
+            Round {question.number} of {question.total ?? TOTAL_ROUNDS}
             {finished && ', the final ruling'}
           </p>
           <h1 tabIndex={-1} aria-label={`Verdict: ${words.join(' ')}`} className="display my-3 text-[clamp(4.5rem,18vw,13rem)]">
@@ -44,7 +44,7 @@ export default function Verdict() {
       <div className="space-y-3 p-5 md:p-8">
         <Rounds round={question.number} />
         <p className="text-lg font-bold">
-          {finished ? 'The examination is complete. All three rounds have been judged.' : 'The final result is still pending.'}
+          {finished ? 'The examination is complete. Every round has been judged.' : 'The final result is still pending.'}
         </p>
         <Spoken key={question.question_id} text={spokenVerdict(evaluation, language)} language={language} label="verdict" />
       </div>
@@ -82,6 +82,15 @@ export default function Verdict() {
         <p className="max-w-[70ch] break-words text-lg font-bold">{question.question}</p>
         <SourceExhibit question={question} marked={marked} />
       </section>
+
+      {report && (
+        <section className="space-y-3 border-t-8 border-ink bg-paper p-5 md:p-8">
+          <h2 className="display text-5xl md:text-7xl">{report.passed ? 'Passed' : 'Failed'}: {report.score}/100</h2>
+          <p className="text-xl font-bold">Codebase Mastery Rating {report.mastery}/10, based on {report.round_scores.length} questions</p>
+          <p className="text-lg">Round scores: {report.round_scores.join(', ')}. Pass mark: 60.</p>
+          {report.study_topics.length > 0 && <Findings title="Study next" items={report.study_topics} />}
+        </section>
+      )}
 
       <div className="flex flex-wrap gap-4 border-t-8 border-ink p-5 md:p-8">
         {finished ? (

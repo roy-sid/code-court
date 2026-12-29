@@ -1,10 +1,16 @@
+import ast
 import copy
+import re
+import textwrap
+import json
 import logging
+import os
+import random
 import threading
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any
@@ -13,6 +19,8 @@ from app.core.log import bind, log_event
 from app.schemas.question import ExpectedPoint
 from app.schemas.trial import MAX_ANSWER_LENGTH, TrialQuestionResponse
 from app.services.language import LANGUAGE
+from app.services.report_service import build_report
+from app.services.trial_store import LeaseLost, SqlTrialStore, report_cards
 from app.services.llm import BudgetExhaustedError, ProviderConfigError
 from app.services.answer_evaluation_service import (
     AnswerEvaluationError,
@@ -81,10 +89,23 @@ class Trial:
     candidates: list[dict[str, Any]]
     next_candidate: int = 0
     rounds: list[TrialRound] = field(default_factory=list)
+    # Validated questions prepared but not yet asked.
+    bank: list[TrialRound] = field(default_factory=list)
     rejected: set[tuple[str, int, int]] = field(default_factory=set)
     strikes: dict[tuple[str, int, int], int] = field(default_factory=dict)
     stage: TrialStage = TrialStage.READY
     language: str = "english"
+    commit_sha: str | None = None
+    owner: str | None = None
+    cancelled: bool = False
+    job_id: str | None = None
+    prep: str = "generating"
+    count: int = MAX_ROUNDS
+    difficulty: str | None = None
+    question_type: str = "mixed"
+    mode: str = "standard"
+    retrial_of: str | None = None
+    previous: list[str] = field(default_factory=list)
     created_at: datetime = field(
         default_factory=lambda: datetime.now(timezone.utc)
     )
@@ -99,17 +120,15 @@ def _candidate_key(file_path: str, start_line: int, end_line: int) -> tuple[str,
 
 
 def _key_of(candidate: dict[str, Any]) -> tuple[str, int, int]:
-    return _candidate_key(candidate["file_path"], candidate["line"], candidate["end_line"])
+    key = _candidate_key(candidate["file_path"], candidate["line"], candidate["end_line"])
+    # Later passes ask a further question about the same function.
+    return (*key, candidate["pass"]) if candidate.get("pass") else key
 
 
 def _consumed_keys(trial: Trial) -> set[tuple[str, int, int]]:
     used = {
-        _candidate_key(
-            r.function_metadata["file_path"],
-            r.function_metadata["start_line"],
-            r.function_metadata["end_line"],
-        )
-        for r in trial.rounds
+        _key_of({**r.function_metadata, "line": r.function_metadata["start_line"]})
+        for r in [*trial.rounds, *trial.bank]
     }
     return used | trial.rejected
 
@@ -159,6 +178,46 @@ def _question_call_limit_reached() -> TrialError:
     )
 
 
+def _restore(data: dict[str, Any]) -> Trial:
+    for key in ("rounds", "bank"):
+        data[key] = [TrialRound(**r) for r in data[key]]
+    data["rejected"] = {tuple(k) for k in data["rejected"]}
+    data["strikes"] = {tuple(k): v for k, v in data["strikes"]}
+    for key in ("created_at", "touched_at"):
+        data[key] = datetime.fromisoformat(data[key])
+    trial = Trial(**data)
+    trial.stage = TrialStage(data["stage"])
+    # A restart interrupted a request: return to the last stable stage.
+    if trial.stage == TrialStage.BUSY:
+        unanswered = trial.rounds and trial.rounds[-1].public_response is None
+        trial.stage = (TrialStage.AWAITING_ANSWER if unanswered
+                       else TrialStage.JUDGED if trial.rounds else TrialStage.READY)
+    return trial
+
+
+def _shape(source: str) -> str:
+    try:
+        tree = ast.parse(textwrap.dedent(source))
+    except SyntaxError:
+        return source
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            node.name = "_"
+    return ast.dump(tree)
+
+
+def _near_duplicate(trial: Trial, question: dict[str, Any]) -> bool:
+    """Copy-pasted functions asked about in nearly the same words."""
+    words = set(re.findall(r"\w+", question["question"].casefold()))
+    for r in [*trial.rounds, *trial.bank]:
+        other = set(re.findall(r"\w+", r.public_question["question"].casefold()))
+        if (r.public_question["file"] == question["file"]
+                and len(words & other) >= 0.8 * len(words | other)
+                and _shape(r.function_source) == _shape(question["source"])):
+            return True
+    return False
+
+
 class TrialManager:
     def __init__(
         self,
@@ -166,7 +225,10 @@ class TrialManager:
         max_trials: int = MAX_ACTIVE_TRIALS,
         ttl: timedelta = TRIAL_TTL,
         clock: Callable[[], datetime] | None = None,
+        store: SqlTrialStore | None = None,
     ) -> None:
+        self._store = store
+        self._tokens: dict[str, str] = {}
         self._max_trials = max_trials
         self._ttl = ttl
         self._clock = clock or (lambda: datetime.now(timezone.utc))
@@ -253,6 +315,7 @@ class TrialManager:
                 )
             self._trials[trial.trial_id] = trial
 
+        self._save(trial)
         return trial
 
     def get_trial(self, trial_id: str) -> Trial:
@@ -260,6 +323,26 @@ class TrialManager:
         with self._registry_lock:
             self._purge_expired_locked(now)
             trial = self._trials.get(trial_id)
+            if trial is None and self._store:
+                data = self._store.load(trial_id)
+                if data:
+                    restored = _restore(data)
+                    if now - restored.touched_at < self._ttl:
+                        trial = self._trials[trial_id] = restored
+
+        # Another worker may be ahead of this cache: refresh from the database.
+        if trial is not None and self._store and trial.lock.acquire(blocking=False):
+            try:
+                data = self._store.load(trial_id)
+                if data:
+                    fresh = _restore(data)
+                    if self._store.leased(trial_id):
+                        fresh.stage = TrialStage(data["stage"])
+                    for item in fields(Trial):
+                        if item.name != "lock":
+                            setattr(trial, item.name, getattr(fresh, item.name))
+            finally:
+                trial.lock.release()
 
         if trial is None:
             raise TrialError(
@@ -269,6 +352,42 @@ class TrialManager:
                 retryable=False,
             )
         return trial
+
+    def _release(self, trial: Trial) -> None:
+        try:
+            token = self._tokens.pop(trial.trial_id, None)
+            if token:
+                self._store.release(trial.trial_id, token)
+        finally:
+            trial.lock.release()
+
+    def cancel(self, trial_id: str) -> None:
+        """Stops preparation. An examination already under way is not cancelled."""
+        trial = self.get_trial(trial_id)
+        if trial.rounds:
+            raise _failure(409, "ALREADY_STARTED", "The examination has already started.", False)
+        trial.cancelled = True
+        self._stage(trial, "cancelled")
+        if self._store:
+            self._store.cancel(trial_id)
+
+    def _stage(self, trial: Trial, name: str, error: str | None = None) -> None:
+        trial.prep = name
+        if self._store and trial.job_id:
+            self._store.set_job(trial.job_id, stage=name, error=error and error[:300])
+
+    def _rank(self, trial: Trial) -> None:
+        self._stage(trial, "ranking")
+        if trial.mode == "shuffle":
+            random.shuffle(trial.bank)
+        elif trial.mode == "standard":
+            order = ["easy", "medium", "hard"]
+            trial.bank.sort(key=lambda r: order.index(r.public_question["difficulty"]))
+        self._stage(trial, "ready")
+
+    def _check_cancelled(self, trial: Trial) -> None:
+        if trial.cancelled or (self._store and self._store.cancelled(trial.trial_id)):
+            raise _failure(409, "CANCELLED", "Preparation was cancelled.", False)
 
     def _acquire_trial(self, trial_id: str) -> Trial:
         trial = self.get_trial(trial_id)
@@ -281,13 +400,28 @@ class TrialManager:
                 retryable=True,
             )
 
+        if self._store:
+            try:
+                token = self._store.claim(trial_id)
+                if not token:
+                    raise _failure(409, "BUSY", "Trial is currently processing another request.", True)
+                self._tokens[trial_id] = token
+                # Another process may have changed it: the database is authoritative.
+                fresh = _restore(self._store.load(trial_id))
+            except BaseException:
+                self._release(trial)  # never leave the local lock held
+                raise
+            for item in fields(Trial):
+                if item.name != "lock":
+                    setattr(trial, item.name, getattr(fresh, item.name))
+
         now = self._clock()
         if now - trial.touched_at >= self._ttl:
             try:
                 with self._registry_lock:
                     self._trials.pop(trial.trial_id, None)
             finally:
-                trial.lock.release()
+                self._release(trial)
             raise TrialError(
                 status_code=404,
                 code="TRIAL_NOT_FOUND",
@@ -296,6 +430,113 @@ class TrialManager:
             )
 
         return trial
+
+    @property
+    def store(self):
+        return self._store
+
+    def set_owner(self, trial: Trial, user: str | None) -> None:
+        trial.owner = user
+        self._save(trial)
+
+    def check_owner(self, trial_id: str, user: str | None) -> None:
+        if user and self.get_trial(trial_id).owner != user:
+            raise _failure(404, "TRIAL_NOT_FOUND", "Trial not found or has expired.", False)
+
+    def configure(self, trial: Trial, *, count, difficulty, question_type, mode) -> None:
+        # Up to three questions per function, only after every function had one.
+        base = [c for c in trial.candidates if not c.get("pass")]
+        trial.candidates = base + [{**c, "pass": n} for n in (1, 2) for c in base]
+        available = len({_key_of(c) for c in trial.candidates})
+        if mode == "third_degree":
+            count = min(available, 50)
+        if count > available:
+            self._trials.pop(trial.trial_id, None)
+            raise _failure(422, "NOT_ENOUGH_FUNCTIONS",
+                           f"Only {available} suitable functions were found. Choose fewer questions.",
+                           False)
+        trial.count, trial.mode = count, mode
+        trial.difficulty, trial.question_type = difficulty, question_type
+
+    def link_retrial(self, trial: Trial, previous_id: str) -> None:
+        card = None
+        if self._store and trial.owner:
+            with self._store.engine.connect() as db:
+                card = db.execute(report_cards.select().where(
+                    report_cards.c.id == previous_id, report_cards.c.user_id == trial.owner)).first()
+        data = json.loads(card.data) if card else None
+        if not data or data["repo"] != trial.repo:
+            raise _failure(404, "NOT_FOUND", "Previous report card not found.", False)
+        trial.retrial_of = previous_id
+        def signature(path, source):
+            return path, next((l.strip() for l in source.splitlines() if "def " in l), source)
+        asked = {signature(q["file"], q["source"]): q for q in data["questions"] if q.get("source")}
+        for c in trial.candidates:
+            q = asked.get(signature(c["file_path"], c["source"]))
+            if q:
+                c["focus"] = f'Do not repeat this earlier question: {q["question"]}'
+                if q["evaluation"]["score"] < 100:
+                    c["weak_score"] = q["evaluation"]["score"]
+                    c["focus"] += " Missed concepts: " + "; ".join(
+                        q.get("missed") or q["evaluation"]["improvements"])[:600]
+        # Weakest earlier functions come first; the rest keep their order.
+        trial.candidates.sort(key=lambda c: c.get("weak_score", 101))
+        trial.previous = [" ".join(q["question"].casefold().split()) for q in data["questions"]]
+        self._save(trial)
+
+    def snapshot(self, trial_id: str) -> dict[str, Any]:
+        """Read-only view for page refresh. Never changes the trial and hides rubrics."""
+        trial = self.get_trial(trial_id)
+        current = trial.rounds[-1] if trial.rounds else None
+        return {
+            "trial_id": trial.trial_id, "repo": trial.repo, "language": trial.language,
+            "stage": trial.stage.value, "preparation": trial.prep,
+            "question": current.public_question if current else None,
+            "answer": current.answer if current else None,
+            "response": current.public_response if current else None,
+        }
+
+    def _prepare_step(self, trial: Trial, generator) -> None:
+        self._check_cancelled(trial)
+        try:
+            self._prepare_one(trial, generator)
+        except TrialError as exc:
+            ready = len(trial.bank)
+            # Third Degree takes every question that validates.
+            exhausted = not _has_unused_candidate(trial)
+            if trial.mode == "third_degree" and exhausted and ready >= MAX_ROUNDS:
+                trial.count = ready
+            elif exhausted and exc.code == "NO_VALID_QUESTION":
+                raise _failure(503, "NO_VALID_QUESTION",
+                               f"Only {ready} of {trial.count} questions could be validated. "
+                               "Start again with fewer.", False) from exc
+            else:
+                self._stage(trial, "insufficient" if exhausted else "failed", exc.message)
+                self._save(trial)
+                raise
+        if len(trial.rounds) + len(trial.bank) >= trial.count and trial.prep != "ready":
+            self._rank(trial)
+        self._save(trial)
+
+    def prepare(self, trial_id: str, *, generator=generate_question) -> dict[str, Any]:
+        trial = self._acquire_trial(trial_id)
+        try:
+            if not trial.rounds and len(trial.bank) < trial.count:
+                self._prepare_step(trial, generator)
+            trial.touched_at = self._clock()
+            prepared = len(trial.rounds) + len(trial.bank)
+            return {"prepared": prepared, "total": trial.count, "ready": prepared >= trial.count,
+                    "stage": trial.prep}
+        finally:
+            self._release(trial)
+
+    def _save(self, trial: Trial, report: dict | None = None) -> None:
+        if self._store:
+            try:
+                self._store.save(trial, self._tokens.get(trial.trial_id), report)
+            except LeaseLost as exc:
+                raise _failure(409, "BUSY", "Another request took over this trial. Retry.",
+                               True) from exc
 
     def generate_next_question(
         self,
@@ -314,7 +555,7 @@ class TrialManager:
                 log_event("question_replayed", round=trial.rounds[-1].number)
                 return dict(trial.rounds[-1].public_question)
 
-            if trial.stage == TrialStage.FINISHED or len(trial.rounds) >= MAX_ROUNDS:
+            if trial.stage == TrialStage.FINISHED or len(trial.rounds) >= trial.count:
                 raise _failure(409, "WRONG_STAGE",
                                "This trial has already finished all rounds.", False)
 
@@ -322,11 +563,37 @@ class TrialManager:
                 raise _failure(409, "WRONG_STAGE",
                                "Cannot generate a question in the current trial stage.", False)
 
+            if not trial.rounds:
+                self._check_cancelled(trial)
+            # The whole bank is prepared before the first question is shown.
+            # Prepared items survive a failed request, so a retry resumes.
+            while len(trial.rounds) + len(trial.bank) < trial.count:
+                self._prepare_step(trial, generator)
+
+            item = trial.bank.pop(0)
+            item.number = item.public_question["number"] = len(trial.rounds) + 1
+            item.public_question["total"] = trial.count
+            trial.rounds.append(item)
+            old, trial.stage = trial.stage, TrialStage.AWAITING_ANSWER
+            trial.touched_at = self._clock()
+            self._log_transition(old, trial.stage)
+            return dict(item.public_question)
+        finally:
+            try:
+                self._save(trial)
+            finally:
+                self._release(trial)
+
+    def _prepare_one(self, trial: Trial, generator) -> None:
             consumed = _consumed_keys(trial)
-            attempt_slice = [
+            unused = [
                 c for c in trial.candidates[trial.next_candidate:]
                 if _key_of(c) not in consumed
-            ][:MAX_CANDIDATE_FUNCTIONS]
+            ]
+            # Functions whose replies were unreadable go to the back, so that
+            # "Try again" tries different code while any is left.
+            unused.sort(key=lambda c: trial.strikes.get(_key_of(c), 0))
+            attempt_slice = unused[:MAX_CANDIDATE_FUNCTIONS]
 
             if not attempt_slice:
                 raise _failure(503, "NO_VALID_QUESTION",
@@ -340,16 +607,31 @@ class TrialManager:
             committed = False
             try:
                 LANGUAGE.set(trial.language)
+                for c in attempt_slice:
+                    if c.get("pass"):
+                        asked = [r.public_question["question"] for r in [*trial.rounds, *trial.bank]
+                                 if r.function_metadata["start_line"] == c["line"]
+                                 and r.function_metadata["file_path"] == c["file_path"]]
+                        c["focus"] = ("Ask about a different behaviour, using different source "
+                                      "lines, than: " + " | ".join(asked))[:900]
+                self._stage(trial, "generating")
+                constraints: dict[str, Any] = {}
+                if trial.difficulty:
+                    constraints["difficulty"] = trial.difficulty
+                if trial.question_type != "mixed":
+                    constraints["categories"] = (("tradeoff",) if trial.question_type == "decisions"
+                                                 else ("edge_case", "failure"))
                 generated = generator(
                     attempt_slice[0]["file_path"],
                     attempt_slice[0],
                     fallback_candidates=attempt_slice[1:] or None,
+                    **constraints,
                 )
-                public_question = self._commit_question(trial, attempt_slice, generated)
+                self._stage(trial, "validating")
+                self._commit_question(trial, attempt_slice, generated)
                 committed = True
-                self._log_transition(TrialStage.BUSY, trial.stage,
-                                     latency_ms=round((time.monotonic() - started) * 1000))
-                return dict(public_question)
+                log_event("question_prepared", prepared=len(trial.bank),
+                          latency_ms=round((time.monotonic() - started) * 1000))
             except NoValidQuestionError as exc:
                 rejected = exc.rejected
                 if rejected is None:
@@ -363,6 +645,11 @@ class TrialManager:
                                "No usable functions are left. Start a new trial.", False) from exc
             except InconclusiveQuestionError as exc:
                 _record_outcomes(trial, exc.rejected, exc.inconclusive)
+                # Do not offer a retry that has no function left to try.
+                if not _has_unused_candidate(trial):
+                    raise _failure(503, "NO_VALID_QUESTION",
+                                   "No usable functions are left. Start a new trial.",
+                                   False) from exc
                 raise _failure(502, "MODEL_OUTPUT_INVALID",
                                "The judge's reply could not be read. Please try again.",
                                True) from exc
@@ -390,12 +677,11 @@ class TrialManager:
                                "Question generation service is currently unavailable.",
                                True) from exc
             finally:
+                trial.stage = previous_stage
+                trial.touched_at = self._clock() if committed else trial.touched_at
                 if not committed:
-                    trial.stage = previous_stage
                     _advance_cursor(trial)
                     self._log_transition(TrialStage.BUSY, previous_stage)
-        finally:
-            trial.lock.release()
 
     @staticmethod
     def _log_transition(old: TrialStage, new: TrialStage, **fields) -> None:
@@ -406,24 +692,25 @@ class TrialManager:
         trial: Trial,
         attempt_slice: list[dict[str, Any]],
         generated: dict[str, Any],
-    ) -> dict[str, Any]:
+    ) -> None:
         """Validates everything first and only then changes the trial."""
         matched_key = _candidate_key(
             generated["file_path"],
             generated["line_range"]["start"],
             generated["line_range"]["end"],
         )
-        keys = [_key_of(c) for c in attempt_slice]
+        keys = [_key_of(c)[:3] for c in attempt_slice]
         if matched_key not in keys:
             raise ValueError("Generated question does not match an attempted candidate.")
         selected = attempt_slice[keys.index(matched_key)]
+        matched_key = _key_of(selected)
 
         points = [ExpectedPoint.model_validate(p) for p in generated["expected_points"]]
         if not points:
             raise ValueError("Generated question has no expected points.")
 
         question_meta = generated["question"]
-        round_number = len(trial.rounds) + 1
+        round_number = len(trial.rounds) + len(trial.bank) + 1
         public_question = {
             "question_id": uuid.uuid4().hex,
             "number": round_number,
@@ -435,6 +722,9 @@ class TrialManager:
             "start_line": selected["line"],
             "end_line": selected["end_line"],
             "source": selected["source"],
+            # Significance: the selector's ranking of this function, not its difficulty.
+            "importance": selected.get("importance", "important"),
+            "total": trial.count,
         }
         TrialQuestionResponse.model_validate(public_question)
         trial_round = TrialRound(
@@ -448,20 +738,52 @@ class TrialManager:
                 "name": selected["name"],
                 "start_line": selected["line"],
                 "end_line": selected["end_line"],
+                "pass": selected.get("pass", 0),
+                "context": selected.get("context", ""),
             },
         )
 
         inconclusive = {tuple(k) for k in generated.get("inconclusive_candidates", [])}
         # Candidates tried before the selected one were rejected, unless unjudged.
-        skipped = [k for k in keys[:keys.index(matched_key)] if k not in inconclusive]
+        full = [_key_of(c) for c in attempt_slice]
+        skipped = [k for k in full[:full.index(matched_key)] if k not in inconclusive]
         rejected = generated.get("rejected_candidates", [])
         _record_outcomes(trial, [*rejected, *skipped], inconclusive)
 
-        trial.rounds.append(trial_round)
+        # Enforce the configuration even if the provider ignored the schema.
+        wanted = {"implementation": ("edge_case", "failure"), "decisions": ("tradeoff",)}
+        if (trial.difficulty not in (None, public_question["difficulty"])
+                or public_question["category"] not in wanted.get(
+                    trial.question_type, (public_question["category"],))):
+            trial.rejected.add(matched_key)
+            return
+        text = " ".join(public_question["question"].casefold().split())
+        words = set(re.findall(r"\w+", text))
+        lines = {n for point in points for n in point.lines}
+        for r in [*trial.rounds, *trial.bank]:
+            if (r.function_metadata["file_path"], r.function_metadata["start_line"]) != (
+                    selected["file_path"], selected["line"]):
+                continue
+            used = {n for p in r.private_question["expected_points"]
+                    for n in ExpectedPoint.model_validate(p).lines}
+            other = set(re.findall(r"\w+", r.public_question["question"].casefold()))
+            # Same evidence or same wording means the same concept.
+            if (len(lines & used) >= 0.5 * len(lines | used)
+                    or len(words & other) >= 0.6 * len(words | other)):
+                trial.rejected.add(matched_key)
+                return
+        for old in trial.previous:  # retrial: reject reworded near-copies too
+            other = set(re.findall(r"\w+", old))
+            if len(words & other) >= 0.8 * len(words | other):
+                trial.rejected.add(matched_key)
+                return
+        if text not in trial.previous and not _near_duplicate(trial, public_question) and all(" ".join(r.public_question["question"].casefold().split()) != text
+               or (r.function_metadata["file_path"], r.function_source) != (selected["file_path"], selected["source"])
+               for r in [*trial.rounds, *trial.bank]):
+            trial.bank.append(trial_round)
+        else:
+            trial.rejected.add(matched_key)
         _advance_cursor(trial)
-        trial.stage = TrialStage.AWAITING_ANSWER
-        trial.touched_at = self._clock()
-        return public_question
 
     def submit_answer(
         self,
@@ -516,6 +838,7 @@ class TrialManager:
             trial.stage = TrialStage.BUSY
             if current_round.answer is None:
                 current_round.answer = cleaned_answer
+            self._save(trial)
 
             self._log_transition(previous_stage, trial.stage)
             committed = False
@@ -537,20 +860,21 @@ class TrialManager:
                         function_source=current_round.function_source,
                         expected_points=expected_points,
                         candidate_answer=current_round.answer,
+                        **({"context": fn_meta["context"]} if fn_meta.get("context") else {}),
                     )
                 except ProviderConfigError as exc:
                     raise _misconfigured() from exc
                 except BudgetExhaustedError as exc:
-                      if exc.category == "budget_deadline":
+                    if exc.category == "budget_deadline":
                         raise _out_of_time() from exc
-                      if exc.category == "budget_calls":
+                    if exc.category == "budget_calls":
                         raise _failure(
                             503,
                             "EVALUATION_CALL_LIMIT",
                             "Answer evaluation reached its call limit. Please retry.",
                             True,
                         ) from exc
-                      raise _failure(
+                    raise _failure(
                         503,
                         "EVALUATION_BUDGET_EXHAUSTED",
                         "Answer evaluation exhausted its execution budget. Please retry.",
@@ -579,7 +903,7 @@ class TrialManager:
                         retryable=True,
                     ) from exc
 
-                trial_finished = len(trial.rounds) >= MAX_ROUNDS
+                trial_finished = len(trial.rounds) >= trial.count
                 now = self._clock()
                 response_payload = {
                     "question_id": current_round.question_id,
@@ -590,12 +914,27 @@ class TrialManager:
                     "evaluation": public_evaluation,
                 }
 
+                if trial_finished:
+                    response_payload["report"] = build_report(
+                        [r.public_response["evaluation"] for r in trial.rounds[:-1]]
+                        + [public_evaluation],
+                        [r.public_question.get("importance", "important") for r in trial.rounds],
+                        [r.public_question["category"] for r in trial.rounds],
+                        [f'{r.public_question["file"]}: {r.public_question["function"]}'
+                         for r in trial.rounds])
+
                 # Commit only after evaluation and public response construction succeed.
                 current_round.result = evaluation_result
                 current_round.public_response = copy.deepcopy(response_payload)
                 trial.stage = (
                     TrialStage.FINISHED if trial_finished else TrialStage.JUDGED
                 )
+                if trial_finished and self._store and trial.owner:
+                    try:
+                        self._save(trial, response_payload["report"])
+                    except Exception:
+                        current_round.result = current_round.public_response = None
+                        raise
                 trial.touched_at = now
                 committed = True
                 self._log_transition(TrialStage.BUSY, trial.stage)
@@ -614,7 +953,12 @@ class TrialManager:
                     trial.stage = previous_stage
                     self._log_transition(TrialStage.BUSY, previous_stage)
         finally:
-            trial.lock.release()
+            try:
+                self._save(trial)
+            finally:
+                self._release(trial)
 
 
-trial_manager = TrialManager()
+trial_manager = TrialManager(
+    store=SqlTrialStore(os.environ["DATABASE_URL"]) if os.getenv("DATABASE_URL") else None
+)

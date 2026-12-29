@@ -2,11 +2,13 @@
 import logging
 import uuid
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from app.api.auth import current_user, router as auth_router
+from app.api.cases import router as cases_router
 from app.api.routes import router
 from app.api.voice import router as voice_router
 from app.core.log import log_event, reset_context
@@ -62,7 +64,9 @@ def trial_error_handler(request: Request, exc: TrialError):
 
 
 app.include_router(router, prefix="/api/v1")
-app.include_router(voice_router, prefix="/api/v1")
+app.include_router(voice_router, prefix="/api/v1", dependencies=[Depends(current_user)])
+app.include_router(auth_router, prefix="/api/v1")
+app.include_router(cases_router, prefix="/api/v1")
 
 
 @app.get("/health")

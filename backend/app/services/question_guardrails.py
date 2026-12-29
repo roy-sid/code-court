@@ -20,7 +20,11 @@ _BRACKET_ONLY_RE = re.compile(r"^[\[\]{}(),;\s]+$")
 
 
 class QuestionValidationError(Exception):
-    pass
+    """code is a safe category for logs; the message may quote model output."""
+
+    def __init__(self, message: str, *, code: str = "invalid_line") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class MalformedQuestionError(QuestionValidationError):
@@ -89,7 +93,7 @@ def validate_question(
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise MalformedQuestionError(
-            "Generated question is not valid JSON."
+            "Generated question is not valid JSON.", code="invalid_json"
         ) from exc
     # Sarvam may include this metadata field in its response.
     # It is not part of the question schema.
@@ -99,7 +103,13 @@ def validate_question(
         question = Question.model_validate(data)
     except ValidationError as exc:
         raise QuestionValidationError(
-            f"Generated question failed schema validation: {exc}"
+            f"Generated question failed schema validation: {exc}",
+            # Only our own field names and pydantic's error types.
+            code=",".join(sorted({
+                f"{e['loc'][0] if e['loc'] and e['loc'][0] in Question.model_fields else 'other'}"
+                f":{e['type']}"
+                for e in exc.errors()
+            })),
         ) from exc
 
     source_lines = split_source_lines(source)

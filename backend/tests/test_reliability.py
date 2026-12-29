@@ -180,7 +180,7 @@ def test_b1_duplicate_question_while_processing_is_busy_then_replayed(model, tri
     thread.join(5)
     model.gate = None
     assert ask(trial).json() == result["response"].json()
-    assert model.count("question") == 1
+    assert model.count("question") == 3
 
 
 def test_three_distinct_rounds_final_recovery_and_no_fourth(model, trial):
@@ -231,7 +231,7 @@ def test_b2_configuration_failure_is_not_retryable_and_consumes_nothing(model, t
 def test_b2_malformed_question_is_repaired_once(model, trial, bad):
     model.queues["question"] = [bad]
     assert ask(trial).status_code == 200
-    assert model.count("question") == 2
+    assert model.count("question") == 4
     assert "VALIDATION ERROR" in model.calls[1][1]
 
 
@@ -248,7 +248,7 @@ def test_b3_malformed_review_is_repaired(model, trial, bad):
     question = ask(trial)
     assert question.status_code == 200
     assert question.json()["function"] == trial.candidates[0]["name"]
-    assert model.count("review") == 2
+    assert model.count("review") == 4
 
 
 def test_b3_answer_key_initial_model_output_failure_retries_same_prompt_once():
@@ -287,8 +287,12 @@ def test_b3_unusable_review_keeps_candidates_until_the_second_request(model, tri
     assert (first["code"], first["retryable"]) == ("MODEL_OUTPUT_INVALID", True)
     assert trial.next_candidate == 0 and not trial.rejected
     assert len(model.calls) <= llm.QUESTION_MAX_CALLS
-    model.queues["review"] = ["not json"] * 4
-    ask(trial)
+    # Retries move on to other functions, then drop one that stays unreadable.
+    for _ in range(3):
+        model.queues["review"] = ["not json"] * 4
+        ask(trial)
+        if trial.rejected:
+            break
     assert len(trial.rejected) == 2      # bounded: not regenerated for ever
 
 
@@ -297,7 +301,7 @@ def test_b3_b5_valid_rejection_falls_back_without_regenerating(model, trial, ver
     model.queues["review"] = [FakeModel.review("", **verdict)]
     question = ask(trial).json()
     assert question["function"] == trial.candidates[1]["name"]
-    assert model.count("question") == 2 and model.count("review") == 2
+    assert model.count("question") == 4 and model.count("review") == 4
     assert len(trial.rejected) == 1
 
 
@@ -542,16 +546,29 @@ def mutate(**changes):
     (mutate(point_reviews=[]), 2, 200),
     (ModelOutputError("empty", "x"), 2, 200),
     (ModelOutputError("truncated", "x"), 2, 200),
-    ("not json", 1, 502),
+    ("not json", 2, 200),
     (mutate(point_reviews=[{"point_id": i, "status": "great", "reason": "r"}
-                           for i in ("p0", "p1")]), 1, 502),
-    (mutate(false_claims=[{"claim": "c", "explanation": "e", "source_lines": [999]}]), 1, 502),
+                           for i in ("p0", "p1")]), 2, 200),
+    (mutate(false_claims=[{"claim": "c", "explanation": "e", "source_lines": [999]}]), 2, 200),
 ])
 def test_b8_repair_policy(model, asked, bad, calls, status):
     trial, qid = asked
     model.queues["evaluation"] = [bad]
     assert answer(trial, qid).status_code == status
     assert model.count("evaluation") == calls
+
+
+@pytest.mark.parametrize("bad", [
+    "not json",
+    mutate(false_claims=[{"claim": "c", "explanation": "e", "source_lines": [999]}]),
+    mutate(point_reviews=[]),
+])
+def test_b8_output_still_invalid_after_one_repair_is_rejected(model, asked, bad):
+    trial, qid = asked
+    model.queues["evaluation"] = [bad, bad]
+    assert answer(trial, qid).json()["code"] == "EVALUATION_FAILED"
+    assert model.count("evaluation") == 2
+    assert trial.rounds[-1].result is None and trial.rounds[-1].answer
 
 
 def test_answer_is_delimited_as_untrusted_data(model, asked):
@@ -686,7 +703,7 @@ def test_b12_answer_length(model, asked, text, status, code):
 def test_b14_logs_are_structured_and_private(model, asked, caplog):
     trial, qid = asked
     secret = "MY-PRIVATE-ANSWER-TEXT"
-    model.queues["evaluation"] = ["not json MODEL-SECRET"]
+    model.queues["evaluation"] = ["not json MODEL-SECRET"] * 2
     with caplog.at_level(logging.INFO, logger="codecourt"):
         answer(trial, qid, secret)
         model.queues["evaluation"] = [outage(), outage()]
@@ -701,3 +718,14 @@ def test_b14_logs_are_structured_and_private(model, asked, caplog):
     for private in (secret, "MODEL-SECRET", "takes the first branch", "test-key"):
         assert private not in everything
     assert "Traceback" not in failed.text and secret not in failed.text
+
+
+def test_bank_is_ready_before_first_question_and_no_generation_afterwards(model, trial):
+    first = ask(trial).json()
+    assert len(trial.rounds) == 1 and len(trial.bank) == 2
+    before = (model.count("question"), model.count("review"))
+    assert ask(trial).json() == first
+    item = trial.bank[0]
+    trial.stage = type(trial.stage).JUDGED
+    assert ask(trial).json()["question_id"] == item.question_id
+    assert (model.count("question"), model.count("review")) == before

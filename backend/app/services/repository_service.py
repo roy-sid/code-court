@@ -24,6 +24,12 @@ class RepositoryError(Exception):
     pass
 
 
+class RepositoryFiles(dict):
+    """Path -> source, plus the commit the sources were downloaded from."""
+
+    commit_sha: str | None = None
+
+
 class GitHubError(Exception):
     """A GitHub API failure, already classified for the client."""
 
@@ -248,10 +254,24 @@ async def fetch_github_repository(url: str) -> dict[str, str]:
                 "Could not determine the repository's default branch."
             )
 
-        archive_url = (
-            f"https://api.github.com/repos/{owner}/{repo}/zipball/"
-            f"{default_branch}"
+        # Resolve the branch first, then download that exact commit, so that a
+        # push in between cannot make the recorded SHA differ from the source.
+        commit_response = await client.get(
+            f"{api_url}/commits/{default_branch}",
+            headers={**headers, "Accept": "application/vnd.github.sha"},
+            follow_redirects=True,
         )
+        check_github_response(commit_response)
+        commit_sha = commit_response.text.strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{40}", commit_sha):
+            raise GitHubError(
+                "GITHUB_UNAVAILABLE",
+                502,
+                "GitHub returned an unreadable response. Try again.",
+                True,
+            )
+
+        archive_url = f"https://api.github.com/repos/{owner}/{repo}/zipball/{commit_sha}"
 
         archive_response = await client.get(
             archive_url,
@@ -266,6 +286,7 @@ async def fetch_github_repository(url: str) -> dict[str, str]:
                 "Repository archive exceeds the 10 MB limit."
             )
 
-        files = extract_python_files(archive_response.content)
+        files = RepositoryFiles(extract_python_files(archive_response.content))
+        files.commit_sha = commit_sha
 
     return files

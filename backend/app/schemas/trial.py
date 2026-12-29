@@ -13,12 +13,18 @@ class CreateTrialRequest(BaseModel):
 
     repo_url: str = Field(min_length=1, max_length=500)
     language: Language = "hinglish"
+    question_count: int = Field(default=3, ge=3, le=50)
+    difficulty: Literal["easy", "medium", "hard"] | None = None
+    question_type: Literal["implementation", "decisions", "mixed"] = "mixed"
+    mode: Literal["standard", "shuffle", "third_degree"] = "standard"
+    retrial_of: str | None = Field(default=None, max_length=32)
 
 
 class CreateTrialResponse(BaseModel):
     trial_id: str
     repo: str
     candidate_count: int
+    commit_sha: str | None = None
 
 
 class TrialQuestionResponse(BaseModel):
@@ -32,6 +38,8 @@ class TrialQuestionResponse(BaseModel):
     start_line: int
     end_line: int
     source: str
+    importance: Literal["critical", "important", "advanced"] = "important"
+    total: int = 3
 
 
 class SubmitAnswerRequest(BaseModel):
@@ -56,6 +64,20 @@ class PublicEvaluation(BaseModel):
     overall_feedback: str
 
 
+class TrialReport(BaseModel):
+    scoring_version: int
+    score: int
+    passed: bool
+    mastery: int
+    round_scores: list[int]
+    study_topics: list[str]
+    by_category: dict[str, int] = {}
+    by_importance: dict[str, int] = {}
+    topics: list[dict[str, str | int]] = []
+    strengths: list[str] = []
+    weaknesses: list[str] = []
+
+
 class SubmitAnswerResponse(BaseModel):
     question_id: str
     answer_received: bool
@@ -63,6 +85,7 @@ class SubmitAnswerResponse(BaseModel):
     round_number: int
     trial_finished: bool
     evaluation: PublicEvaluation
+    report: TrialReport | None = None
 
 
 class ErrorResponse(BaseModel):

@@ -28,8 +28,12 @@ def generate(self, system_prompt, user_prompt):
         return FakeModel.review(user_prompt)
     if "examiner questioning" in system_prompt:
         time.sleep(1.5)
-        return FakeModel.question(user_prompt)
-    time.sleep(0.5)
+        reply = FakeModel.question(user_prompt)
+        if "RETRIAL FOCUS" in user_prompt:  # a retrial must not reuse the wording
+            reply = reply.replace("What happens when the value is below the limit?",
+                                  "How does this code reject an input under its threshold?")
+        return reply
+    time.sleep(3)  # long enough to refresh during grading
     return FakeModel.evaluation(user_prompt)
 
 

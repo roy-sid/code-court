@@ -66,6 +66,20 @@ def metadata_response():
     )
 
 
+SHA = "a" * 40
+
+
+def commit_response():
+    return httpx.Response(
+        200,
+        text=SHA,
+        request=httpx.Request(
+            "GET",
+            "https://api.github.com/repos/example/project/commits/main",
+        ),
+    )
+
+
 def archive_response():
     return httpx.Response(
         200,
@@ -82,7 +96,7 @@ def test_github_token_is_sent_on_both_requests(monkeypatch):
 
     requests = mock_client(
         monkeypatch,
-        [metadata_response(), archive_response()],
+        [metadata_response(), commit_response(), archive_response()],
     )
 
     result = asyncio.run(
@@ -92,14 +106,13 @@ def test_github_token_is_sent_on_both_requests(monkeypatch):
     )
 
     assert result == {"main.py": "print('hello')\n"}
-    assert len(requests) == 2
+    assert result.commit_sha == SHA
+    assert str(requests[2][0]).endswith(f"/zipball/{SHA}")
+    assert len(requests) == 3
 
     for _, kwargs in requests:
         assert kwargs["headers"]["Authorization"] == "Bearer test-token"
-        assert (
-            kwargs["headers"]["Accept"]
-            == "application/vnd.github+json"
-        )
+        assert kwargs["headers"]["Accept"].startswith("application/vnd.github")
         assert (
             kwargs["headers"]["X-GitHub-Api-Version"]
             == "2022-11-28"
@@ -111,7 +124,7 @@ def test_github_token_is_optional(monkeypatch):
 
     requests = mock_client(
         monkeypatch,
-        [metadata_response(), archive_response()],
+        [metadata_response(), commit_response(), archive_response()],
     )
 
     result = asyncio.run(
@@ -121,7 +134,7 @@ def test_github_token_is_optional(monkeypatch):
     )
 
     assert result == {"main.py": "print('hello')\n"}
-    assert len(requests) == 2
+    assert len(requests) == 3
 
     for _, kwargs in requests:
         assert "Authorization" not in kwargs["headers"]
@@ -132,7 +145,7 @@ def test_whitespace_only_token_is_treated_as_missing(monkeypatch):
 
     requests = mock_client(
         monkeypatch,
-        [metadata_response(), archive_response()],
+        [metadata_response(), commit_response(), archive_response()],
     )
 
     asyncio.run(
@@ -141,7 +154,7 @@ def test_whitespace_only_token_is_treated_as_missing(monkeypatch):
         )
     )
 
-    assert len(requests) == 2
+    assert len(requests) == 3
 
     for _, kwargs in requests:
         assert "Authorization" not in kwargs["headers"]

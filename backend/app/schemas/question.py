@@ -8,6 +8,9 @@ class ExpectedPoint(BaseModel):
 
     id: str = Field(min_length=1, pattern=r"^p\d+$")
     text: str = Field(min_length=1)
+    # Other wordings that also earn credit, and why the point matters.
+    accept: str = ""
+    why: str = ""
     lines: list[Annotated[int, Field(ge=1)]] = Field(min_length=1)
 
     @field_validator("lines")

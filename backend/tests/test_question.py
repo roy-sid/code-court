@@ -11,6 +11,7 @@ from app.services.question_guardrails import (
     validate_question,
 )
 from app.services.question_service import (
+    InconclusiveQuestionError,
     NoValidQuestionError,
     SYSTEM_PROMPT,
     build_question_prompt,
@@ -369,7 +370,7 @@ def test_generate_question_retries_once_on_validation_failure(monkeypatch):
     assert result["expected_points"] == valid_payload["expected_points"]
 
 
-def test_generate_question_fails_after_two_invalid_attempts(monkeypatch):
+def test_generate_question_is_inconclusive_after_two_invalid_attempts(monkeypatch):
     invalid_payload = deepcopy(make_valid_payload())
     invalid_payload["expected_points"][0]["lines"] = [999]
     calls = 0
@@ -389,11 +390,12 @@ def test_generate_question_fails_after_two_invalid_attempts(monkeypatch):
         mock_generate,
     )
 
-    with pytest.raises(NoValidQuestionError, match="NO_VALID_QUESTION") as exc_info:
+    # A badly formed reply is not a verdict on the function, so it is not rejected.
+    with pytest.raises(InconclusiveQuestionError) as exc_info:
         generate_question("app/client.py", SAMPLE_FUNCTION)
 
-    assert exc_info.value.code == "NO_VALID_QUESTION"
-    assert exc_info.value.status_code == 503
+    assert exc_info.value.rejected == []
+    assert len(exc_info.value.inconclusive) == 1
     assert calls == 2
 
 

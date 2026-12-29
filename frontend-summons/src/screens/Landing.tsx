@@ -1,3 +1,4 @@
+import ExamSettings from '@/components/ExamSettings'
 import { FormEvent, useState } from 'react'
 import Button from '@/components/Button'
 import Notice from '@/components/Notice'
@@ -13,7 +14,7 @@ const proceedings = [
 ] as const
 
 export default function Landing() {
-  const { pending, language } = useTrial()
+  const { pending, language, progress } = useTrial()
   const [url, setUrl] = useState('')
   const [invalid, setInvalid] = useState(false)
 
@@ -78,6 +79,7 @@ export default function Landing() {
               ))}
             </div>
           </fieldset>
+          <ExamSettings />
           <Button type="submit" disabled={pending !== null} className="w-full !text-4xl">
             {pending === 'create' ? 'Reading repository' : 'Open trial'}
           </Button>
@@ -85,6 +87,7 @@ export default function Landing() {
             {pending === 'create' && (
               <>
                 <Waiting label="Fetching and analysing your code" />
+                <p role="status" className="font-bold">{progress}</p>
                 <div className="bg-paper p-3"><StartOver /></div>
               </>
             )}
