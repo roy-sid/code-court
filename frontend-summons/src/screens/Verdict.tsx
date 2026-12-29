@@ -1,3 +1,5 @@
+import { useContext } from 'react'
+import { Nav } from '@/components/nav'
 import Rounds from '@/components/Rounds'
 import Spoken from '@/voice/Spoken'
 import { spokenVerdict } from '@/voice/spokenVerdict'
@@ -16,6 +18,7 @@ const slabTone: Record<VerdictKind, string> = {
 
 export default function Verdict() {
   const { evaluation, question, finished, language, report } = useTrial()
+  const nav = useContext(Nav)
   if (!evaluation || !question) return null
 
   const marked = evaluation.false_claims.flatMap((claim) => claim.source_lines)
@@ -94,7 +97,11 @@ export default function Verdict() {
 
       <div className="flex flex-wrap gap-4 border-t-8 border-ink p-5 md:p-8">
         {finished ? (
-          <Button className="!text-3xl" onClick={trialStore.reset}>Start new trial</Button>
+          <>
+            <Button tone="blue" className="!text-3xl" onClick={trialStore.reset}>Return to home</Button>
+            <Button className="!text-3xl" onClick={trialStore.reset}>Start new trial</Button>
+            {nav && <Button tone="outline" className="!text-3xl" onClick={nav.openFiles}>Case files</Button>}
+          </>
         ) : (
           <>
             <Button tone="blue" className="!text-3xl" onClick={trialStore.nextRound}>Next round</Button>

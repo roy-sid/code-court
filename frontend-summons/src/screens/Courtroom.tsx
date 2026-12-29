@@ -16,10 +16,10 @@ export default function Courtroom() {
 
   return (
     <div className="grid border-b-8 border-ink md:grid-cols-[120px_minmax(0,1fr)]">
-      <div className="flex items-baseline justify-between bg-ink px-5 py-2 text-paper md:block md:px-4 md:py-6 md:text-center">
+      <div className="flex min-w-0 items-center justify-between gap-3 bg-ink px-5 py-2 text-paper md:block md:px-4 md:py-6 md:text-center">
         <span className="display block text-6xl md:text-[120px]" aria-hidden="true">{question?.number ?? '?'}</span>
-        <span className="whitespace-nowrap font-bold md:text-sm">
-          {question ? `Round ${question.number} of ${question.total ?? TOTAL_ROUNDS}, ${question.importance ?? 'important'}` : 'Next round'}
+        <span className="block min-w-0 break-words text-sm font-bold">
+          {question ? <><span className="block">Round {question.number} of {question.total ?? TOTAL_ROUNDS}</span><span className="block capitalize">{question.importance ?? 'important'}</span></> : 'Next round'}
         </span>
       </div>
 

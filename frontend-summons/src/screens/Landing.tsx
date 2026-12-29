@@ -1,3 +1,4 @@
+
 import ExamSettings from '@/components/ExamSettings'
 import { FormEvent, useState } from 'react'
 import Button from '@/components/Button'
@@ -32,17 +33,43 @@ export default function Landing() {
 
   return (
     <>
-      <h1 tabIndex={-1} className="display px-5 pb-4 pt-8 text-[clamp(4.5rem,18vw,13.5rem)] md:px-8">
-        <span className="wipe block">You are</span>
-        <span className="wipe block [animation-delay:120ms]">summoned</span>
-      </h1>
-
-      <div className="grid border-y-[3px] border-ink lg:grid-cols-[2fr_3fr]">
-        <p className="p-5 text-xl leading-normal md:p-8 md:text-2xl">
-          Bring a public Python repository. Answer for what is in it. Nothing gets executed.
+      <div className="brand-ticker border-b-[3px] border-ink py-4">
+        <div
+          className="brand-ticker-track"
+          aria-hidden="true"
+        >
+          <span>
+            Bring a public Python repository. Answer for what is in it.
+          </span>
+          <span>
+            Bring a public Python repository. Answer for what is in it.
+          </span>
+        </div>
+        <p className="sr-only">
+          Bring a public Python repository. Answer for what is in it.
         </p>
-        <form noValidate onSubmit={handleSubmit} className="on-dark space-y-4 bg-ultra p-5 text-paper md:p-8">
-          <label htmlFor="repo" className="block text-lg font-bold">Public GitHub repository URL</label>
+      </div>
+
+      <div className="grid border-b-[3px] border-ink lg:grid-cols-2">
+        <section className="flex min-h-[320px] min-w-0 items-center justify-center overflow-hidden border-b-[3px] border-ink px-3 py-12 md:min-h-[420px] md:px-5 lg:min-h-[560px] lg:border-b-0 lg:border-r-[3px]">
+          <h1
+            tabIndex={-1}
+            className="display w-full text-center text-[clamp(5rem,10.5vw,12rem)] leading-[0.82] tracking-[-0.035em]"
+          >
+            <span className="wipe block whitespace-nowrap">You are</span>
+            <span className="wipe block whitespace-nowrap [animation-delay:120ms]">summoned</span>
+          </h1>
+        </section>
+
+        <form
+          noValidate
+          onSubmit={handleSubmit}
+          className="on-dark min-w-0 space-y-4 bg-ultra p-5 text-paper md:p-8"
+        >
+          <label htmlFor="repo" className="block text-lg font-bold">
+            Public GitHub repository URL
+          </label>
+
           <input
             id="repo"
             type="url"
@@ -58,13 +85,22 @@ export default function Landing() {
             placeholder="https://github.com/owner/repo"
             className="field text-lg"
           />
+
           {invalid && (
-            <p id="repo-error" role="alert" className="border-[3px] border-ink bg-paper p-3 font-bold text-ink">
+            <p
+              id="repo-error"
+              role="alert"
+              className="border-[3px] border-ink bg-paper p-3 font-bold text-ink"
+            >
               Enter a full address such as https://github.com/owner/repo
             </p>
           )}
+
           <fieldset disabled={pending !== null}>
-            <legend className="mb-2 text-lg font-bold">Language of the trial</legend>
+            <legend className="mb-2 text-lg font-bold">
+              Language of the trial
+            </legend>
+
             <div className="grid grid-cols-3 border-[3px] border-paper">
               {(['hinglish', 'english', 'hindi'] as const).map((option) => (
                 <button
@@ -72,23 +108,34 @@ export default function Landing() {
                   type="button"
                   aria-pressed={language === option}
                   onClick={() => trialStore.setLanguage(option)}
-                  className={`min-h-11 font-bold capitalize ${language === option ? 'bg-paper text-ink' : ''}`}
+                  className={`min-h-11 font-bold capitalize ${
+                    language === option ? 'bg-paper text-ink' : ''
+                  }`}
                 >
                   {option}
                 </button>
               ))}
             </div>
           </fieldset>
+
           <ExamSettings />
-          <Button type="submit" disabled={pending !== null} className="w-full !text-4xl">
+
+          <Button
+            type="submit"
+            disabled={pending !== null}
+            className="w-full !text-4xl"
+          >
             {pending === 'create' ? 'Reading repository' : 'Open trial'}
           </Button>
+
           <div className="space-y-4 text-ink">
             {pending === 'create' && (
               <>
                 <Waiting label="Fetching and analysing your code" />
                 <p role="status" className="font-bold">{progress}</p>
-                <div className="bg-paper p-3"><StartOver /></div>
+                <div className="bg-paper p-3">
+                  <StartOver />
+                </div>
               </>
             )}
             <Notice />
@@ -97,13 +144,23 @@ export default function Landing() {
       </div>
 
       <section aria-labelledby="proceedings">
-        <h2 id="proceedings" className="sr-only">How a trial runs</h2>
-        <ol>
+        <h2 id="proceedings" className="sr-only">
+          How a trial runs
+        </h2>
+        <ol className="md:grid md:grid-cols-3">
           {proceedings.map(([title, body], index) => (
-            <li key={title} className="reveal grid gap-2 border-b-[3px] border-ink px-5 py-6 md:grid-cols-[5rem_2fr_3fr] md:items-baseline md:px-8">
-              <span className="display text-5xl text-ultra" aria-hidden="true">{index + 1}</span>
-              <h3 className="display text-4xl md:text-5xl">{title}</h3>
-              <p className="text-lg">{body}</p>
+            <li
+              key={title}
+              className="reveal grid border-b-[3px] border-ink px-5 py-3 md:px-8"
+            >
+              <span
+                className="display mr-3 text-3xl text-ultra"
+                aria-hidden="true"
+              >
+                {index + 1}
+              </span>
+              <h3 className="display inline text-3xl">{title}</h3>
+              <p className="text-base">{body}</p>
             </li>
           ))}
         </ol>

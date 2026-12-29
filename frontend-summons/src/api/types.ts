@@ -9,11 +9,11 @@ export interface ExamConfig {
 
 export interface Card {
   id: string; repo: string; date: string; score: number; passed: boolean; mastery: number
-  status: string; due_at: string | null; done: string[]; study_topics: string[]
+  status: string; due_at: string | null; missed?: boolean; done: string[]; study_topics: string[]
   by_category?: Record<string, number>; by_importance?: Record<string, number>
   topics?: { topic: string; score: number }[]; strengths?: string[]; weaknesses?: string[]
   comparison?: { comparable: boolean; previous_score: number; concepts?: { concept: string; status: string }[] }
-  questions: { question: string; answer: string; evaluation: { score: number; overall_feedback: string; strengths: string[]; improvements: string[]; false_claims: { claim: string; explanation: string }[] }
+  questions: { question: string; answer: string; evaluation: { verdict?: string; score: number; overall_feedback: string; strengths: string[]; improvements: string[]; false_claims: { claim: string; explanation: string }[] }
     file: string; source: string; start_line: number; reference_points: { accept?: string; why?: string; text: string; lines: number[] }[] }[]
 }
 

@@ -2,6 +2,10 @@
 import logging
 import uuid
 
+from dotenv import load_dotenv
+
+load_dotenv()
+
 from fastapi import Depends, FastAPI, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -15,9 +19,7 @@ from app.core.log import log_event, reset_context
 from app.schemas.trial import MAX_ANSWER_LENGTH
 from app.services.trial_service import TrialError
 
-from dotenv import load_dotenv
 
-load_dotenv()
 
 app = FastAPI(
     title="Code Court API",

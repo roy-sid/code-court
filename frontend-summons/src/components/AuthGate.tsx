@@ -1,9 +1,8 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { api, session } from '@/api/client'
-import Button from '@/components/Button'
 import PasswordHelp from '@/components/PasswordHelp'
 import CaseFiles from '@/components/CaseFiles'
-import CourtGuide from '@/components/CourtGuide'
+import { Nav } from '@/components/nav'
 
 export default function AuthGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<'loading' | 'open' | 'in' | 'out' | 'down'>('loading')
@@ -57,10 +56,8 @@ export default function AuthGate({ children }: { children: ReactNode }) {
       </>
     )
   return (
-    <>
-      <CourtGuide />
+    <Nav.Provider value={state === 'in' ? { openFiles: () => { setFiles(true); window.scrollTo(0, 0) }, signOut } : null}>
       {files ? <CaseFiles onClose={() => setFiles(false)} /> : children}
-      {state === 'in' && <div className="flex gap-3 p-5"><Button tone="blue" onClick={() => setFiles(true)}>Case files</Button><Button tone="outline" onClick={signOut}>Sign out</Button></div>}
-    </>
+    </Nav.Provider>
   )
 }

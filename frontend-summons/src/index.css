@@ -62,3 +62,54 @@
 
 /* Error notices are white even inside the blue panel, so their focus ring is black. */
 .on-dark .notice :focus-visible { outline-color: #000; }
+
+
+/* Code Court brand ticker */
+.brand-ticker {
+  width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.brand-ticker-track {
+  display: flex;
+  width: 200%;
+  animation: brand-ticker 24s linear infinite;
+  will-change: transform;
+}
+
+.brand-ticker-track span {
+  display: flex;
+  width: 50%;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  padding: 0 1rem;
+  font-size: clamp(1rem, 2vw, 1.5rem);
+  font-style: italic;
+  font-weight: 700;
+}
+
+@keyframes brand-ticker {
+  from {
+    transform: translateX(-50%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .brand-ticker-track {
+    animation: none;
+    width: 100%;
+  }
+
+  .brand-ticker-track span:first-child {
+    width: 100%;
+  }
+
+  .brand-ticker-track span:nth-child(2) {
+    display: none;
+  }
+}
